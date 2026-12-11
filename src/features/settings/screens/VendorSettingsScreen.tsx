@@ -25,7 +25,7 @@ import { useLocalization } from '../../../shared/i18n/LocalizationProvider';
 import { useBiometricLock } from '../../auth/biometrics/BiometricLockProvider';
 import { colors } from '../../../shared/theme/colors';
 
-const APP_VERSION = 'SmartMart Vendor • v1.0.0 (Build 24)';
+const APP_VERSION = 'SmartMartKart Vendor • v1.0.0 (Build 24)';
 
 export const VendorSettingsScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();

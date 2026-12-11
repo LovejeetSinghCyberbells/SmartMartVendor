@@ -21,6 +21,11 @@ import {
 import { useStaffRole, RoleBadge, useFloorPager, useStaffChat } from '../../team';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { colors } from '../../../shared/theme/colors';
+import {
+  formatPaiseToRupees,
+  VendorDashboardResponse,
+  vendorHomeApi,
+} from '../services/vendorHomeApi';
 
 const STAFF_CURRENT_TASKS: Record<
   string,
@@ -77,6 +82,8 @@ const TASKS = [
 
 const EmployeeHomeScreen = ({ navigation }: any) => {
   const [isLoading, setIsLoading] = useState(true);
+  const [dashboard, setDashboard] = useState<VendorDashboardResponse | null>(null);
+  const [tasks, setTasks] = useState(TASKS);
   const insets = useSafeAreaInsets();
   const { currentEmployee, allStaff } = useStaffRole();
   const { permissions } = currentEmployee;
@@ -105,8 +112,42 @@ const EmployeeHomeScreen = ({ navigation }: any) => {
     useEmployeeEntranceAnimation(isLoading, insets.top);
 
   useEffect(() => {
-    const t = setTimeout(() => setIsLoading(false), 900);
-    return () => clearTimeout(t);
+    let active = true;
+
+    Promise.allSettled([
+      vendorHomeApi.getDashboard(),
+      vendorHomeApi.getRecentOrders(5),
+    ])
+      .then(([dashRes, ordersRes]) => {
+        if (!active) {
+          return;
+        }
+        if (dashRes.status === 'fulfilled') {
+          setDashboard(dashRes.value);
+        }
+        if (ordersRes.status === 'fulfilled' && ordersRes.value.data.length > 0) {
+          setTasks(
+            ordersRes.value.data.slice(0, 5).map((o, idx) => ({
+              id: o.id || String(idx + 1),
+              orderId: o.orderNumber || o.id,
+              type: o.status === 'packing' ? 'Pack' : 'Pick',
+              items: o.itemCount ?? o.items?.reduce((sum, i) => sum + i.qty, 0) ?? 0,
+              aisle: 'Store Floor',
+              priority: o.status === 'placed' ? 'High' : 'Normal',
+              time: 'Live',
+            })),
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (isLoading) {
@@ -123,21 +164,46 @@ const EmployeeHomeScreen = ({ navigation }: any) => {
         ]
       : currentEmployee.role === 'ORDERS'
       ? [
-          { number: '14', label: 'Picked' },
-          { number: '3', label: 'In Packing' },
-          { number: '5', label: 'Rider Ready' },
+          {
+            number: dashboard ? String(dashboard.ordersToday.total) : '14',
+            label: 'Picked',
+          },
+          {
+            number: dashboard ? String(dashboard.ordersToday.byStatus?.packing ?? 0) : '3',
+            label: 'In Packing',
+          },
+          {
+            number: dashboard
+              ? String(dashboard.ordersToday.byStatus?.ready_for_pickup ?? 0)
+              : '5',
+            label: 'Rider Ready',
+          },
         ]
       : currentEmployee.role === 'INVENTORY'
       ? [
           { number: '48', label: 'Audited' },
-          { number: '6', label: 'Low Stock' },
-          { number: '12', label: 'Aisles' },
+          {
+            number: dashboard ? String(dashboard.lowStockCount) : '6',
+            label: 'Low Stock',
+          },
+          {
+            number: dashboard ? String(dashboard.outOfStockCount) : '12',
+            label: 'Out of Stock',
+          },
         ]
       : currentEmployee.role === 'MANAGER'
       ? [
-          { number: '4/5', label: 'On Duty' },
-          { number: '116', label: 'Tasks Done' },
-          { number: '₹42,850', label: 'Revenue' },
+          { number: `${allStaff.length}/${allStaff.length}`, label: 'On Duty' },
+          {
+            number: dashboard ? String(dashboard.ordersToday.total) : '116',
+            label: 'Tasks Done',
+          },
+          {
+            number: dashboard
+              ? formatPaiseToRupees(dashboard.revenueToday.gross)
+              : '₹42,850',
+            label: 'Revenue',
+          },
         ]
       : [
           { number: '14', label: 'Tasks Done' },
@@ -592,7 +658,7 @@ const EmployeeHomeScreen = ({ navigation }: any) => {
               </TouchableOpacity>
             </View>
 
-            {TASKS.map((task, idx) => (
+            {tasks.map((task, idx) => (
               <AnimatedEntranceView
                 key={task.id}
                 delay={320 + idx * 60}

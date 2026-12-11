@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   View,
   StyleSheet,
@@ -15,67 +15,74 @@ import {
 import OrderCard from '../components/OrderCard';
 import OrderFilterTabs from '../components/OrderFilterTabs';
 import EmptyOrders from '../components/EmptyOrders';
+import { useAuth } from '../../auth/context/AuthContext';
+import { formatPaiseToRupees } from '../../home/services/vendorHomeApi';
+import { vendorApi } from '../../vendor/services/vendorApi';
 
-const MOCK_ORDERS = [
-  {
-    id: '1',
-    orderId: '#ORD-8821',
-    customerName: 'Aditi Sharma',
-    itemsCount: 5,
-    amount: '₹480',
-    time: '2 mins ago',
-    status: 'NEW' as const,
-    paymentMethod: 'ONLINE' as const,
-  },
-  {
-    id: '2',
-    orderId: '#ORD-8820',
-    customerName: 'Rohan Mehra',
-    itemsCount: 2,
-    amount: '₹145',
-    time: '12 mins ago',
-    status: 'PACKING' as const,
-    paymentMethod: 'COD' as const,
-  },
-  {
-    id: '3',
-    orderId: '#ORD-8819',
-    customerName: 'Pooja Verma',
-    itemsCount: 8,
-    amount: '₹1,240',
-    time: '25 mins ago',
-    status: 'READY' as const,
-    paymentMethod: 'ONLINE' as const,
-  },
-  {
-    id: '4',
-    orderId: '#ORD-8818',
-    customerName: 'Vikram Mehta',
-    itemsCount: 3,
-    amount: '₹320',
-    time: '40 mins ago',
-    status: 'OUT_FOR_DELIVERY' as const,
-    paymentMethod: 'ONLINE' as const,
-  },
-  {
-    id: '5',
-    orderId: '#ORD-8817',
-    customerName: 'Sneha Rao',
-    itemsCount: 4,
-    amount: '₹560',
-    time: '1 hr ago',
-    status: 'DELIVERED' as const,
-    paymentMethod: 'COD' as const,
-  },
-];
+type UiOrderStatus = 'NEW' | 'PACKING' | 'READY' | 'OUT_FOR_DELIVERY' | 'DELIVERED';
+
+function mapVendorOrderStatus(raw: string): UiOrderStatus {
+  const s = raw.toLowerCase();
+  if (s === 'placed') return 'NEW';
+  if (s === 'accepted' || s === 'packing') return 'PACKING';
+  if (s === 'ready_for_pickup' || s === 'assigned') return 'READY';
+  if (s === 'picked_up' || s === 'out_for_delivery') return 'OUT_FOR_DELIVERY';
+  return 'DELIVERED';
+}
+
+interface VendorOrderCardItem {
+  id: string;
+  orderId: string;
+  customerName: string;
+  itemsCount: number;
+  amount: string;
+  time: string;
+  status: UiOrderStatus;
+  paymentMethod: 'ONLINE' | 'COD';
+}
+
+const MOCK_ORDERS: VendorOrderCardItem[] = [];
 
 const VendorOrdersScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const { isAuthenticated } = useAuth();
   const [activeFilter, setActiveFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [orders, setOrders] = useState<VendorOrderCardItem[]>(MOCK_ORDERS);
+
+  const loadOrders = useCallback(async () => {
+    if (!isAuthenticated) {
+      setOrders(MOCK_ORDERS);
+      return;
+    }
+    try {
+      const res = await vendorApi.listOrders({ limit: 50 });
+      const mapped = (res.data || []).map((row) => ({
+        id: row.id,
+        orderId: `#${row.orderNo || row.orderNumber || row.id}`,
+        customerName: row.customer?.name || 'Customer',
+        itemsCount: row.itemCount ?? 0,
+        amount: formatPaiseToRupees(row.grandTotal ?? row.pricing?.grandTotal ?? 0),
+        time: row.placedAt ? new Date(row.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
+        status: mapVendorOrderStatus(row.status),
+        paymentMethod: 'ONLINE' as const,
+      }));
+      setOrders(mapped);
+    } catch {
+      // Keep current list on error
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    loadOrders();
+    const unsub = navigation?.addListener?.('focus', loadOrders);
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, [loadOrders, navigation]);
 
   const filteredOrders = useMemo(() => {
-    return MOCK_ORDERS.filter((order) => {
+    return orders.filter((order) => {
       const matchesFilter =
         activeFilter === 'ALL' || order.status === activeFilter;
       const matchesSearch =
@@ -83,15 +90,15 @@ const VendorOrdersScreen = ({ navigation }: any) => {
         order.customerName.toLowerCase().includes(search.toLowerCase());
       return matchesFilter && matchesSearch;
     });
-  }, [activeFilter, search]);
+  }, [activeFilter, orders, search]);
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { ALL: MOCK_ORDERS.length };
-    MOCK_ORDERS.forEach((o) => {
+    const c: Record<string, number> = { ALL: orders.length };
+    orders.forEach((o) => {
       c[o.status] = (c[o.status] || 0) + 1;
     });
     return c;
-  }, []);
+  }, [orders]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>

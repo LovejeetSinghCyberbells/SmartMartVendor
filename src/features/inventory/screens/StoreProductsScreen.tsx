@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   StyleSheet,
@@ -21,6 +21,8 @@ import {
   AnimatedEntranceView,
 } from '../../../shared/components/common';
 import { useStaffRole } from '../../team';
+import { useAuth } from '../../auth/context/AuthContext';
+import { vendorApi } from '../../vendor/services/vendorApi';
 import { colors } from '../../../shared/theme/colors';
 
 interface StoreProduct {
@@ -35,96 +37,7 @@ interface StoreProduct {
   barcode: string;
 }
 
-const INITIAL_STORE_PRODUCTS: StoreProduct[] = [
-  {
-    id: '1',
-    name: 'Amul Taaza Homogenised Toned Milk',
-    category: 'Dairy',
-    price: 54,
-    stock: 24,
-    unit: '1L',
-    isAvailable: true,
-    aisle: 'Aisle 2 • Dairy Chiller',
-    barcode: '890126201015',
-  },
-  {
-    id: '2',
-    name: 'Fortune Sunlite Refined Sunflower Oil',
-    category: 'Pantry',
-    price: 145,
-    stock: 8,
-    unit: '1L',
-    isAvailable: true,
-    aisle: 'Aisle 4 • Cooking Oils',
-    barcode: '890600728101',
-  },
-  {
-    id: '3',
-    name: 'Aashirvaad Superior MP Sharbati Atta',
-    category: 'Flours',
-    price: 280,
-    stock: 0,
-    unit: '5kg',
-    isAvailable: false,
-    aisle: 'Aisle 5 • Staples & Grains',
-    barcode: '890103038291',
-  },
-  {
-    id: '4',
-    name: 'Tata Salt Vacuum Evaporated Iodised',
-    category: 'Pantry',
-    price: 28,
-    stock: 50,
-    unit: '1kg',
-    isAvailable: true,
-    aisle: 'Aisle 3 • Spices & Salt',
-    barcode: '890400440021',
-  },
-  {
-    id: '5',
-    name: 'Maggi 2-Minute Instant Masala Noodles',
-    category: 'Snacks',
-    price: 14,
-    stock: 3,
-    unit: '70g',
-    isAvailable: true,
-    aisle: 'Aisle 1 • Instant Foods',
-    barcode: '890105885220',
-  },
-  {
-    id: '6',
-    name: 'Coca-Cola Original Taste Soft Drink',
-    category: 'Beverages',
-    price: 40,
-    stock: 18,
-    unit: '750ml',
-    isAvailable: true,
-    aisle: 'Aisle 6 • Beverage Bay',
-    barcode: '890176401221',
-  },
-  {
-    id: '7',
-    name: 'Britannia Good Day Butter Biscuits',
-    category: 'Bakery',
-    price: 30,
-    stock: 32,
-    unit: '120g',
-    isAvailable: true,
-    aisle: 'Aisle 1 • Cookies & Biscuits',
-    barcode: '890106301112',
-  },
-  {
-    id: '8',
-    name: 'Fresh Farm Tomatoes (Local Red)',
-    category: 'Veggies',
-    price: 35,
-    stock: 15,
-    unit: '1kg',
-    isAvailable: true,
-    aisle: 'Aisle 1 • Fresh Crates',
-    barcode: '890100010001',
-  },
-];
+const INITIAL_STORE_PRODUCTS: StoreProduct[] = [];
 
 type FilterType = 'ALL' | 'IN_STOCK' | 'LOW' | 'OUT';
 
@@ -135,8 +48,47 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
   const insets = useSafeAreaInsets();
   const { currentEmployee } = useStaffRole();
   const { permissions } = currentEmployee;
+  const { isAuthenticated } = useAuth();
 
   const [products, setProducts] = useState<StoreProduct[]>(INITIAL_STORE_PRODUCTS);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setProducts([]);
+      return;
+    }
+    let active = true;
+    Promise.all([
+      vendorApi.listProducts(1, 50),
+      vendorApi.listInventory({ limit: 50 }).catch(() => ({ data: [] })),
+    ])
+      .then(([prodRes, invRes]) => {
+        if (!active) return;
+        const stockById = new Map<string, number>();
+        for (const inv of invRes.data || []) {
+          stockById.set(inv.productId || inv.id || '', inv.stock ?? 0);
+        }
+        const mapped: StoreProduct[] = (prodRes.data || []).map((row) => {
+          const stock = stockById.get(row.id) ?? 0;
+          return {
+            id: row.id,
+            name: row.name || 'Product',
+            category: row.categoryId || 'General',
+            price: Math.round((row.price ?? 0) / 100),
+            stock,
+            unit: row.unit || '1 unit',
+            isAvailable: row.isActive ?? stock > 0,
+            aisle: '',
+            barcode: '',
+          };
+        });
+        setProducts(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
   const [activeFilter, setActiveFilter] = useState<FilterType>('ALL');
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');

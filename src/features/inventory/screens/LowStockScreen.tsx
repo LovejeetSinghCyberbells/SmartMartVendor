@@ -1,43 +1,51 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, FlatList, StatusBar } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Icon from '@react-native-vector-icons/feather';
-import LocalizedText from '../../../shared/i18n/LocalizedText';
 import { ScreenHeader, InfoBanner } from '../../../shared/components/common';
 import ProductCard from '../components/ProductCard';
-
-const LOW_STOCK_PRODUCTS = [
-  {
-    id: '2',
-    name: 'Fortune Sunlite Oil',
-    category: 'Oils',
-    price: '₹140',
-    stock: 8,
-    unit: '1L',
-    image: 'https://cdn-icons-png.flaticon.com/512/2553/2553609.png',
-  },
-  {
-    id: '3',
-    name: 'Aashirvaad Atta',
-    category: 'Staples',
-    price: '₹280',
-    stock: 3,
-    unit: '5kg',
-    image: 'https://cdn-icons-png.flaticon.com/512/3014/3014436.png',
-  },
-  {
-    id: '6',
-    name: 'Surf Excel Detergent',
-    category: 'Household',
-    price: '₹220',
-    stock: 6,
-    unit: '1kg',
-    image: 'https://cdn-icons-png.flaticon.com/512/2553/2553691.png',
-  },
-];
+import { useAuth } from '../../auth/context/AuthContext';
+import { formatPaiseToRupees, vendorHomeApi } from '../../home/services/vendorHomeApi';
 
 const LowStockScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const { isAuthenticated } = useAuth();
+  const [products, setProducts] = useState<
+    Array<{
+      id: string;
+      name: string;
+      category: string;
+      price: string;
+      stock: number;
+      unit: string;
+      image?: string;
+    }>
+  >([]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setProducts([]);
+      return;
+    }
+    let active = true;
+    vendorHomeApi
+      .getLowStockInventory(50)
+      .then((res) => {
+        if (!active) return;
+        const mapped = (res.data || []).map((row) => ({
+          id: row.productId || row.id || '',
+          name: row.name || row.productName || 'Product',
+          category: 'Low Stock',
+          price: row.price !== undefined ? formatPaiseToRupees(row.price) : '₹0',
+          stock: row.stock ?? 0,
+          unit: row.unit || 'unit',
+        }));
+        setProducts(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -52,12 +60,12 @@ const LowStockScreen = ({ navigation }: any) => {
       <InfoBanner
         variant="warning"
         icon="alert-triangle"
-        message={`${LOW_STOCK_PRODUCTS.length} products need restocking`}
+        message={`${products.length} products need restocking`}
         style={{ marginHorizontal: 16, marginBottom: 12 }}
       />
 
       <FlatList
-        data={LOW_STOCK_PRODUCTS}
+        data={products}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}

@@ -24,6 +24,7 @@ import {
   Divider,
 } from '../../shared/components/common';
 import LogoutBottomSheet from '../../features/account/components/LogoutBottomSheet';
+import { useAuth } from '../../features/auth/context/AuthContext';
 import { EmployeeHomeScreen } from '../../features/home';
 import { StoreBillingScreen } from '../../features/billing';
 import { StoreProductsScreen } from '../../features/inventory';
@@ -307,13 +308,18 @@ const InStoreFulfillmentScreen = ({ navigation }: { navigation: any }) => {
 
 const StoreEmployeeProfileScreen = ({ navigation }: { navigation: any }) => {
   const insets = useSafeAreaInsets();
+  const { logout } = useAuth();
   const [showLogout, setShowLogout] = useState(false);
   const [showRoleModal, setShowRoleModal] = useState(false);
   const { currentEmployee, allStaff, switchEmployee, pendingLeaveCount } = useStaffRole();
 
-  const handleLogout = () => {
-    setShowLogout(false);
-    navigation.reset({ index: 0, routes: [{ name: 'LoginScreen' }] });
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } finally {
+      setShowLogout(false);
+      navigation.reset({ index: 0, routes: [{ name: 'LoginScreen' }] });
+    }
   };
 
   const isStoreManager =
@@ -832,6 +838,7 @@ export const DeliveryNavigation = () => {
 
   return (
     <Tab.Navigator
+      backBehavior="history"
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarShowLabel: false,

@@ -35,6 +35,7 @@ const CustomTabBarButton = ({ children, onPress, accessibilityState }: any) => {
 const MainNavigation = () => {
   return (
     <Tab.Navigator
+      backBehavior="history"
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarShowLabel: false,

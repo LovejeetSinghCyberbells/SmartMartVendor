@@ -12,5 +12,7 @@ export { default as RoleSelector } from './components/RoleSelector';
 // Biometrics & Utils
 export * from './biometrics/BiometricLockProvider';
 export * from './biometrics/authenticatedNavigation';
+export * from './context/AuthContext';
+export * from './services/authApi';
 export * from './utils/authValidation';
 

@@ -1,15 +1,12 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   StyleSheet,
   ScrollView,
   StatusBar,
-  FlatList,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Icon from '@react-native-vector-icons/feather';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
-import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import {
   ScreenHeader,
   AnimatedEntranceView,
@@ -18,40 +15,51 @@ import {
 import EarningsCard from '../components/EarningsCard';
 import SettlementCard from '../components/SettlementCard';
 import EmptyEarnings from '../components/EmptyEarnings';
+import { useAuth } from '../../auth/context/AuthContext';
+import { formatPaiseToRupees } from '../../home/services/vendorHomeApi';
+import { vendorApi, VendorEarningsSummary } from '../../vendor/services/vendorApi';
 
-const SETTLEMENTS = [
-  {
-    id: '1',
-    period: '13 – 19 Oct 2026',
-    amount: '₹18,420',
-    status: 'Paid' as const,
-    date: 'Paid on 21 Oct',
-  },
-  {
-    id: '2',
-    period: '6 – 12 Oct 2026',
-    amount: '₹15,890',
-    status: 'Paid' as const,
-    date: 'Paid on 14 Oct',
-  },
-  {
-    id: '3',
-    period: '29 Sep – 5 Oct 2026',
-    amount: '₹21,350',
-    status: 'Paid' as const,
-    date: 'Paid on 7 Oct',
-  },
-  {
-    id: '4',
-    period: '20 – 26 Oct 2026',
-    amount: '₹12,480',
-    status: 'Processing' as const,
-    date: 'Processing',
-  },
-];
+const SETTLEMENTS: Array<{
+  id: string;
+  period: string;
+  amount: string;
+  status: 'Paid' | 'Processing';
+  date: string;
+}> = [];
 
 const EarningsScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const { isAuthenticated } = useAuth();
+  const [earnings, setEarnings] = useState<VendorEarningsSummary | null>(null);
+  const [settlements, setSettlements] = useState(SETTLEMENTS);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    Promise.allSettled([
+      vendorApi.getEarnings(),
+      vendorApi.listSettlements(1, 20),
+    ]).then(([earningsRes, settlementsRes]) => {
+      if (!active) return;
+      if (earningsRes.status === 'fulfilled') setEarnings(earningsRes.value);
+      if (settlementsRes.status === 'fulfilled') {
+        const mapped = (settlementsRes.value.data || []).map((s) => ({
+          id: s.id,
+          period:
+            s.periodStart && s.periodEnd
+              ? `${new Date(s.periodStart).toLocaleDateString()} – ${new Date(s.periodEnd).toLocaleDateString()}`
+              : 'Settlement',
+          amount: formatPaiseToRupees(s.netPayable),
+          status: (s.status.toLowerCase() === 'paid' ? 'Paid' : 'Processing') as 'Paid' | 'Processing',
+          date: s.paidAt ? `Paid on ${new Date(s.paidAt).toLocaleDateString()}` : s.status,
+        }));
+        setSettlements(mapped);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -69,8 +77,8 @@ const EarningsScreen = ({ navigation }: any) => {
         <View style={styles.summaryRow}>
           <AnimatedEntranceView delay={60} direction="scale" bouncy style={{ flex: 1, marginRight: 6 }}>
             <EarningsCard
-              title="This Week"
-              amount="₹12.4k"
+              title="Net Earnings"
+              amount={earnings ? formatPaiseToRupees(earnings.net ?? earnings.netEarnings ?? 0) : '₹0'}
               subtitle="Current period"
               icon="trending-up"
               color="#258B3E"
@@ -80,7 +88,7 @@ const EarningsScreen = ({ navigation }: any) => {
           <AnimatedEntranceView delay={120} direction="scale" bouncy style={{ flex: 1, marginLeft: 6 }}>
             <EarningsCard
               title="Pending"
-              amount="₹12.4k"
+              amount={earnings ? formatPaiseToRupees(earnings.payoutPending ?? earnings.pendingPayout ?? 0) : '₹0'}
               subtitle="To be settled"
               icon="clock"
               color="#f59e0b"
@@ -92,9 +100,9 @@ const EarningsScreen = ({ navigation }: any) => {
         <View style={styles.summaryRow}>
           <AnimatedEntranceView delay={180} direction="scale" bouncy style={{ flex: 1, marginRight: 6 }}>
             <EarningsCard
-              title="Total Paid"
-              amount="₹1.24L"
-              subtitle="All time"
+              title="Gross Sales"
+              amount={earnings ? formatPaiseToRupees(earnings.gross ?? earnings.grossSales ?? earnings.settledTotal ?? 0) : '₹0'}
+              subtitle="Current period"
               icon="check-circle"
               color="#3b82f6"
               bgColor="#eff6ff"
@@ -103,7 +111,7 @@ const EarningsScreen = ({ navigation }: any) => {
           <AnimatedEntranceView delay={240} direction="scale" bouncy style={{ flex: 1, marginLeft: 6 }}>
             <EarningsCard
               title="Commission"
-              amount="12%"
+              amount={earnings ? formatPaiseToRupees(earnings.commission ?? earnings.totalCommission ?? 0) : '₹0'}
               subtitle="Platform fee"
               icon="percent"
               color="#8b5cf6"
@@ -119,10 +127,10 @@ const EarningsScreen = ({ navigation }: any) => {
           </View>
         </AnimatedEntranceView>
 
-        {SETTLEMENTS.length === 0 ? (
+        {settlements.length === 0 ? (
           <EmptyEarnings />
         ) : (
-          SETTLEMENTS.map((item, idx) => (
+          settlements.map((item, idx) => (
             <AnimatedEntranceView
               key={item.id}
               delay={getStaggerDelay(idx, 320, 60)}

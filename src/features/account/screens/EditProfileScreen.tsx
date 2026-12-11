@@ -20,6 +20,10 @@ import type { Asset, ImagePickerResponse } from 'react-native-image-picker';
 import PhotoPickerSheet from '../components/PhotoPickerSheet';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { ScreenHeader } from '../../../shared/components/common';
+import { useAuth } from '../../auth/context/AuthContext';
+import { ApiError } from '../../../shared/api/apiClient';
+import { profileApi } from '../services/profileApi';
+import { isValidEmail, isValidName, isValidPhoneNumber } from '../../auth/utils/authValidation';
 
 const MAX_PHOTO_MB = 5;
 const PICKER_BASE = {
@@ -32,11 +36,11 @@ const PICKER_BASE = {
 const EditProfileScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
   const { showDialog, showConfirm, showToast } = useFeedback();
+  const { user, isAuthenticated, refreshProfile } = useAuth();
 
-  // TODO: load these from your user store / API
-  const [name, setName] = useState('John Doe');
-  const [phone, setPhone] = useState('+1 202 555 0147');
-  const [email, setEmail] = useState('john.doe@email.com');
+  const [name, setName] = useState(user?.name || 'John Doe');
+  const [phone, setPhone] = useState(user?.phone || '+1 202 555 0147');
+  const [email, setEmail] = useState(user?.email || 'john.doe@email.com');
   const [gender, setGender] = useState('Male');
 
   const [photo, setPhoto] = useState<Asset | null>(null);
@@ -149,42 +153,65 @@ const EditProfileScreen = ({ navigation }: any) => {
 
   // ----------------------------------------------------------- save
 
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+    let active = true;
+    profileApi
+      .getProfile()
+      .then((me) => {
+        if (!active) return;
+        setName(me.name || '');
+        if (me.phone) setPhone(me.phone);
+        if (me.email) setEmail(me.email);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
   const handleSave = async () => {
     if (saving) return;
 
     const trimmedName = name.trim();
     const trimmedEmail = email.trim();
+    const cleanedPhone = phone.replace(/\D/g, '').slice(-10);
 
-    if (!trimmedName) {
-      showDialog('Name required', 'Please enter your full name.');
+    if (!isValidName(trimmedName)) {
+      showDialog('Invalid name', 'Full name must be between 2 and 80 characters.');
       return;
     }
-    if (trimmedEmail && !/^\S+@\S+\.\S+$/.test(trimmedEmail)) {
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
       showDialog('Invalid email', 'Please enter a valid email address.');
+      return;
+    }
+    if (isAuthenticated && !isValidPhoneNumber(cleanedPhone)) {
+      showDialog('Invalid phone', 'Enter a valid 10-digit phone number.');
       return;
     }
 
     try {
       setSaving(true);
-
-      const form = new FormData();
-      form.append('name', trimmedName);
-      form.append('phone', phone.trim());
-      form.append('email', trimmedEmail);
-      form.append('gender', gender);
-      if (photo?.uri) {
-        form.append('avatar', {
-          uri: photo.uri,
-          name: photo.fileName ?? 'avatar.jpg',
-          type: photo.type ?? 'image/jpeg',
-        } as any);
+      if (isAuthenticated) {
+        await profileApi.updateProfile({
+          name: trimmedName,
+          email: trimmedEmail || undefined,
+          phone: cleanedPhone,
+        });
+        await refreshProfile();
       }
-
       showToast('Profile updated successfully', 'success');
       navigation.goBack();
-    } catch (e) {
+    } catch (error) {
+      const message =
+        error instanceof ApiError
+          ? error.message
+          : 'Please check your connection and try again.';
+      showDialog('Could not save', message);
+    } finally {
       setSaving(false);
-      showDialog('Could not save', 'Please check your connection and try again.');
     }
   };
 

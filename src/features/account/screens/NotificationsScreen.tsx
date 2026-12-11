@@ -4,6 +4,8 @@ import { View, StyleSheet, ScrollView, StatusBar, Animated, Easing, LayoutAnimat
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import Icon from '@react-native-vector-icons/feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAuth } from '../../auth/context/AuthContext';
+import { mapNotificationRow, notificationsApi } from '../services/notificationsApi';
 import { ScreenHeader } from '../../../shared/components/common';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -33,91 +35,11 @@ const FILTERS: { id: FilterId; label: string }[] = [
   { id: 'system', label: 'System' },
 ];
 
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: '1',
-    type: 'order',
-    title: 'Order out for delivery',
-    message: 'Your order ORD-78395 is on the way and will arrive in 25-30 mins.',
-    time: '10 min ago',
-    group: 'Today',
-    read: false,
-    icon: 'truck',
-    color: '#4A90E2',
-    orderId: 'ORD-78395',
-  },
-  {
-    id: '2',
-    type: 'offer',
-    title: 'Flat 20% off on fresh fruits',
-    message: 'Use code FRESH20 on orders above ₹15. Valid till tonight.',
-    time: '1 hr ago',
-    group: 'Today',
-    read: false,
-    icon: 'tag',
-    color: '#F39C12',
-  },
-  {
-    id: '3',
-    type: 'order',
-    title: 'Order confirmed',
-    message: 'We have received your order ORD-78395 and started preparing it.',
-    time: '2 hr ago',
-    group: 'Today',
-    read: true,
-    icon: 'check-circle',
-    color: '#258B3E',
-    orderId: 'ORD-78395',
-  },
-  {
-    id: '4',
-    type: 'order',
-    title: 'Order delivered',
-    message: 'ORD-78421 was delivered. Tap to reorder your items.',
-    time: 'Yesterday',
-    group: 'Earlier',
-    read: true,
-    icon: 'package',
-    color: '#258B3E',
-    orderId: 'ORD-78421',
-  },
-  {
-    id: '5',
-    type: 'system',
-    title: 'Payment method added',
-    message: 'Your Visa ending in 4242 was saved successfully.',
-    time: 'Yesterday',
-    group: 'Earlier',
-    read: true,
-    icon: 'credit-card',
-    color: '#9B59B6',
-  },
-  {
-    id: '6',
-    type: 'offer',
-    title: 'Weekend grocery sale',
-    message: 'Save up to 30% on staples, dals and household essentials.',
-    time: '2 days ago',
-    group: 'Earlier',
-    read: true,
-    icon: 'gift',
-    color: '#FF6B6B',
-  },
-  {
-    id: '7',
-    type: 'system',
-    title: 'Security tip',
-    message: 'Never share your OTP or card details with anyone.',
-    time: '3 days ago',
-    group: 'Earlier',
-    read: true,
-    icon: 'shield',
-    color: '#1ABC9C',
-  },
-];
+const INITIAL_NOTIFICATIONS: NotificationItem[] = [];
 
 const NotificationsScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const { isAuthenticated } = useAuth();
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
   const [filter, setFilter] = useState<FilterId>('all');
 
@@ -162,6 +84,24 @@ const NotificationsScreen = ({ navigation }: any) => {
     );
     Animated.stagger(40, anims).start();
   }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+    let active = true;
+    notificationsApi
+      .listNotifications({ limit: 30 })
+      .then((res) => {
+        if (active) {
+          setNotifications(res.data.map(mapNotificationRow));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -221,25 +161,39 @@ const NotificationsScreen = ({ navigation }: any) => {
   const markAllRead = () => {
     if (unreadCount === 0) return;
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (isAuthenticated) {
+      notificationsApi.markAllRead().catch(() => {});
+    }
   };
 
   const handlePress = (item: NotificationItem) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
-    );
+    if (!item.read) {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
+      );
+      if (isAuthenticated) {
+        notificationsApi.markRead(item.id).catch(() => {});
+      }
+    }
     if (item.type === 'order' && item.orderId) {
-      navigation.navigate('TrackOrderScreen', { order: { id: item.orderId } });
+      navigation.navigate('OrderDetail', { order: { id: item.orderId } });
     }
   };
 
   const removeNotification = (id: string) => {
     animateLayout();
     setNotifications((prev) => prev.filter((n) => n.id !== id));
+    if (isAuthenticated) {
+      notificationsApi.deleteNotification(id).catch(() => {});
+    }
   };
 
   const clearAll = () => {
     animateLayout();
     setNotifications([]);
+    if (isAuthenticated) {
+      notificationsApi.clearAllNotifications().catch(() => {});
+    }
   };
 
   // Entrance anim lookup (new items fall back to fully visible)

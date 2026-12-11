@@ -10,38 +10,20 @@ import DeleteConfirmSheet from '../components/DeleteConfirmSheet';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-const INITIAL_ADDRESSES = [
-  {
-    id: '1',
-    type: 'Home',
-    name: 'John Doe',
-    phone: '+1 202 555 0147',
-    address: '6391 Elgin St. Celina, Delaware 10299',
-    isDefault: true,
-  },
-  {
-    id: '2',
-    type: 'Work',
-    name: 'John Doe',
-    phone: '+1 202 555 0147',
-    address: '1901 Thornridge Cir. Shiloh, Hawaii 81063',
-    isDefault: false,
-  },
-  {
-    id: '3',
-    type: 'Other',
-    name: 'John Doe',
-    phone: '+1 202 555 0198',
-    address: '2464 Royal Ln. Mesa, New Jersey 45463',
-    isDefault: false,
-  },
-];
+const INITIAL_ADDRESSES: Array<{
+  id: string;
+  type: string;
+  name: string;
+  phone: string;
+  address: string;
+  isDefault: boolean;
+}> = [];
 
 const AddressScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
   const [addresses, setAddresses] = useState(INITIAL_ADDRESSES);
   const [selectedId, setSelectedId] = useState(
-    INITIAL_ADDRESSES.find((a) => a.isDefault)?.id || '1'
+    INITIAL_ADDRESSES.find((a) => a.isDefault)?.id || ''
   );
 
   // Sheets state

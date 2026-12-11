@@ -15,6 +15,8 @@ import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import { AnimatedEntranceView, Avatar, ListItem, Divider, BottomSheet } from '../../../shared/components/common';
 import LogoutBottomSheet from '../components/LogoutBottomSheet';
+import { useAuth } from '../../auth/context/AuthContext';
+import { vendorApi, VendorStoreProfile } from '../../vendor/services/vendorApi';
 import ImagePath from '../../../shared/constants/ImagePath';
 import { colors } from '../../../shared/theme/colors';
 import { useLocalization } from '../../../shared/i18n/LocalizationProvider';
@@ -159,6 +161,22 @@ export const ProfileScreen = ({ navigation }: any) => {
   const [loggingOut, setLoggingOut] = useState(false);
   const [showLanguage, setShowLanguage] = useState(false);
   const { language, setLanguage } = useLocalization();
+  const { user: authUser, isAuthenticated, logout } = useAuth();
+  const [storeProfile, setStoreProfile] = useState<VendorStoreProfile | null>(null);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    vendorApi
+      .getStoreProfile()
+      .then((profile) => {
+        if (active) setStoreProfile(profile);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   const currentLanguage =
     SUPPORTED_LANGUAGES.find((l) => l.code === language) ??
@@ -166,14 +184,17 @@ export const ProfileScreen = ({ navigation }: any) => {
 
   // Vendor Data
   const vendor = {
-    storeName: 'Green Basket Kirana',
-    merchantId: '#TK-VB-8821',
-    ownerName: 'Rajesh Kumar',
-    phone: '+91 98765 43210',
-    email: 'greenbasket.orders@smartmart.in',
-    rating: '4.9',
-    ordersCompleted: '1,420+',
-    tier: 'Silver (12%)',
+    storeName: storeProfile?.storeName || authUser?.name || 'My Store',
+    merchantId: authUser?.vendorId ?? storeProfile?.id ?? '',
+    ownerName: authUser?.name ?? '',
+    phone: storeProfile?.phone ?? authUser?.phone ?? '',
+    email: storeProfile?.email ?? authUser?.email ?? '',
+    rating: storeProfile?.rating !== undefined ? String(storeProfile.rating) : '—',
+    ordersCompleted: storeProfile?.status ?? '',
+    tier:
+      storeProfile?.commissionRate !== undefined
+        ? `${storeProfile.commissionRate}%`
+        : '',
   };
 
   const handleSwitchToEmployee = () => {
@@ -194,6 +215,7 @@ export const ProfileScreen = ({ navigation }: any) => {
   const handleLogout = async () => {
     setLoggingOut(true);
     try {
+      await logout();
       setShowLogout(false);
       navigation.reset({ index: 0, routes: [{ name: 'LoginScreen' }] });
     } finally {

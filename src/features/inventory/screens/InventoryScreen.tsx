@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   View,
   StyleSheet,
@@ -17,71 +17,59 @@ import {
 import ProductCard from '../components/ProductCard';
 import InventoryFilterTabs from '../components/InventoryFilterTabs';
 import EmptyInventory from '../components/EmptyInventory';
+import { useAuth } from '../../auth/context/AuthContext';
+import { formatPaiseToRupees } from '../../home/services/vendorHomeApi';
+import { vendorApi } from '../../vendor/services/vendorApi';
 
-const MOCK_PRODUCTS = [
-  {
-    id: '1',
-    name: 'Amul Taaza Homogenised Toned Milk',
-    category: 'Dairy',
-    price: '₹54',
-    stock: 24,
-    unit: '1L',
-    image: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?auto=format&fit=crop&w=300&q=80',
-  },
-  {
-    id: '2',
-    name: 'Fortune Sunlite Refined Sunflower Oil',
-    category: 'Cooking Essentials',
-    price: '₹145',
-    stock: 8,
-    unit: '1L',
-    image: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=300&q=80',
-  },
-  {
-    id: '3',
-    name: 'Aashirvaad Superior MP Sharbati Atta',
-    category: 'Flours & Grains',
-    price: '₹280',
-    stock: 0,
-    unit: '5kg',
-    image: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=300&q=80',
-  },
-  {
-    id: '4',
-    name: 'Tata Salt Vacuum Evaporated Iodised',
-    category: 'Cooking Essentials',
-    price: '₹28',
-    stock: 50,
-    unit: '1kg',
-    image: 'https://images.unsplash.com/photo-1518110903495-cd99c1294741?auto=format&fit=crop&w=300&q=80',
-  },
-  {
-    id: '5',
-    name: 'Maggi 2-Minute Instant Noodles',
-    category: 'Snacks & Packaged Food',
-    price: '₹14',
-    stock: 3,
-    unit: '70g',
-    image: 'https://images.unsplash.com/photo-1612927601601-6638404737ce?auto=format&fit=crop&w=300&q=80',
-  },
-  {
-    id: '6',
-    name: 'Coca-Cola Original Taste Soft Drink',
-    category: 'Beverages',
-    price: '₹40',
-    stock: 15,
-    unit: '750ml',
-    image: 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?auto=format&fit=crop&w=300&q=80',
-  },
-];
+const MOCK_PRODUCTS: Array<{
+  id: string;
+  name: string;
+  category: string;
+  price: string;
+  stock: number;
+  unit: string;
+  image?: string;
+}> = [];
 
 const InventoryScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const { isAuthenticated } = useAuth();
   const [activeFilter, setActiveFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [products, setProducts] = useState(MOCK_PRODUCTS);
+
+  const loadInventory = useCallback(async () => {
+    if (!isAuthenticated) {
+      setProducts(MOCK_PRODUCTS);
+      return;
+    }
+    try {
+      const res = await vendorApi.listInventory({ limit: 50 });
+      const mapped = (res.data || []).map((row) => ({
+        id: row.productId || row.id || '',
+        name: row.name || row.productName || 'Product',
+        category: 'Store Catalog',
+        price: row.price !== undefined ? formatPaiseToRupees(row.price) : '₹0',
+        stock: row.stock ?? 0,
+        unit: row.unit || '1 pc',
+        image: 'https://cdn-icons-png.flaticon.com/512/3194/3194591.png',
+      }));
+      setProducts(mapped);
+    } catch {
+      // Keep current state on error
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    loadInventory();
+    const unsub = navigation?.addListener?.('focus', loadInventory);
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, [loadInventory, navigation]);
 
   const filteredProducts = useMemo(() => {
-    return MOCK_PRODUCTS.filter((p) => {
+    return products.filter((p) => {
       const matchesSearch =
         p.name.toLowerCase().includes(search.toLowerCase()) ||
         p.category.toLowerCase().includes(search.toLowerCase());
@@ -92,16 +80,16 @@ const InventoryScreen = ({ navigation }: any) => {
 
       return matchesSearch && matchesFilter;
     });
-  }, [activeFilter, search]);
+  }, [activeFilter, products, search]);
 
   const counts = useMemo(() => {
     return {
-      ALL: MOCK_PRODUCTS.length,
-      IN_STOCK: MOCK_PRODUCTS.filter((p) => p.stock > 10).length,
-      LOW: MOCK_PRODUCTS.filter((p) => p.stock > 0 && p.stock <= 10).length,
-      OUT: MOCK_PRODUCTS.filter((p) => p.stock === 0).length,
+      ALL: products.length,
+      IN_STOCK: products.filter((p) => p.stock > 10).length,
+      LOW: products.filter((p) => p.stock > 0 && p.stock <= 10).length,
+      OUT: products.filter((p) => p.stock === 0).length,
     };
-  }, []);
+  }, [products]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>

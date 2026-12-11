@@ -8,54 +8,22 @@ import { Dialog, ScreenHeader, InfoBanner } from '../../../shared/components/com
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-const INITIAL_METHODS = [
-  {
-    id: '1',
-    type: 'card',
-    brand: 'Visa',
-    last4: '4242',
-    expiry: '12/27',
-    isDefault: true,
-    icon: 'credit-card',
-    color: '#1A1F71',
-  },
-  {
-    id: '2',
-    type: 'card',
-    brand: 'Mastercard',
-    last4: '8888',
-    expiry: '08/26',
-    isDefault: false,
-    icon: 'credit-card',
-    color: '#EB001B',
-  },
-  {
-    id: '3',
-    type: 'upi',
-    brand: 'Google Pay',
-    last4: 'john@oksbi',
-    expiry: '',
-    isDefault: false,
-    icon: 'smartphone',
-    color: '#4285F4',
-  },
-  {
-    id: '4',
-    type: 'wallet',
-    brand: 'Paytm Wallet',
-    last4: '₹1,250.00',
-    expiry: '',
-    isDefault: false,
-    icon: 'wallet',
-    color: '#00BAF2',
-  },
-];
+const INITIAL_METHODS: Array<{
+  id: string;
+  type: string;
+  brand: string;
+  last4: string;
+  expiry: string;
+  isDefault: boolean;
+  icon: string;
+  color: string;
+}> = [];
 
 const PaymentMethodsScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
   const [methods, setMethods] = useState(INITIAL_METHODS);
   const [selectedId, setSelectedId] = useState(
-    INITIAL_METHODS.find((m) => m.isDefault)?.id || '1'
+    INITIAL_METHODS.find((m) => m.isDefault)?.id || ''
   );
   const [showDeleteSheet, setShowDeleteSheet] = useState(false);
   const [methodToDelete, setMethodToDelete] = useState<any>(null);

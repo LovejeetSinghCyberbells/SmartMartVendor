@@ -22,6 +22,8 @@ import {
 } from '../../../shared/components/common';
 import { colors } from '../../../shared/theme/colors';
 import ImagePath from '../../../shared/constants/ImagePath';
+import { useAuth } from '../../auth/context/AuthContext';
+import { vendorApi } from '../../vendor/services/vendorApi';
 
 const CATEGORIES = [
   { id: 'kirana', label: 'Daily Kirana', icon: 'shopping-bag' },
@@ -33,17 +35,18 @@ const CATEGORIES = [
 
 export const StoreProfileScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const { isAuthenticated, user } = useAuth();
 
   // Store form state
-  const [storeName, setStoreName] = useState('Green Basket Kirana');
-  const [tagline, setTagline] = useState('Fresh daily groceries delivered to your doorstep in 15 minutes.');
+  const [storeName, setStoreName] = useState('');
+  const [tagline, setTagline] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('kirana');
-  const [ownerName, setOwnerName] = useState('Rajesh Kumar');
-  const [phone, setPhone] = useState('+91 98765 43210');
-  const [email, setEmail] = useState('greenbasket.orders@smartmart.in');
-  const [altPhone, setAltPhone] = useState('+91 98123 45678');
-  const [gstin, setGstin] = useState('07AAAAA0000A1Z5');
-  const [fssai, setFssai] = useState('10019011000123');
+  const [ownerName, setOwnerName] = useState(user?.name ?? '');
+  const [phone, setPhone] = useState(user?.phone ?? '');
+  const [email, setEmail] = useState(user?.email ?? '');
+  const [altPhone, setAltPhone] = useState('');
+  const [gstin, setGstin] = useState('');
+  const [fssai, setFssai] = useState('');
   const [isOpen, setIsOpen] = useState(true);
   const [showSuccessDialog, setShowSuccessDialog] = useState(false);
 
@@ -76,7 +79,38 @@ export const StoreProfileScreen = ({ navigation }: any) => {
     }).start();
   }, [pulseAnim, progressAnim]);
 
-  const handleSave = () => {
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    vendorApi
+      .getStoreProfile()
+      .then((profile) => {
+        if (!active) return;
+        setStoreName(profile.storeName || '');
+        if (profile.description) setTagline(profile.description);
+        if (profile.phone) setPhone(profile.phone);
+        if (profile.email) setEmail(profile.email);
+        setIsOpen(profile.isOpen);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const handleSave = async () => {
+    if (isAuthenticated) {
+      try {
+        await vendorApi.updateStoreProfile({
+          storeName: storeName.trim(),
+          description: tagline.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
+        });
+      } catch {
+        // Keep dialog feedback
+      }
+    }
     setShowSuccessDialog(true);
   };
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import LocalizedText from '../../i18n/LocalizedText';
-import { View, StyleSheet, Dimensions, Animated, Easing, Image, ScrollView, PanResponder, FlatList, Platform } from 'react-native';
+import { View, StyleSheet, Dimensions, Animated, Easing, Image, ScrollView, PanResponder, FlatList, Platform, BackHandler } from 'react-native';
 import TouchableOpacity from '../AnimatedTouchableOpacity';
 import Icon from '@react-native-vector-icons/feather';
 import { useSharedTransition } from './SharedTransitionContext';
@@ -332,6 +332,17 @@ export const SharedTransitionOverlay = ({
       },
     })
   ).current;
+
+  useEffect(() => {
+    if (!visible || !isOverlayVisible) {
+      return;
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleClose();
+      return true;
+    });
+    return () => sub.remove();
+  });
 
   if (!visible || !isOverlayVisible || !activeItem || !sourceLayout) {
     return null;

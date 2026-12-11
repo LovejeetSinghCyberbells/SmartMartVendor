@@ -22,29 +22,31 @@ import {
   useVendorEntranceAnimation,
   AnimatedSectionWrapper,
 } from '../components/animations';
+import { formatPaiseToRupees, vendorHomeApi } from '../services/vendorHomeApi';
+import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { ApiError } from '../../../shared/api/apiClient';
 
-const PENDING_ORDERS = [
-  { id: 'TK-1024', items: 8, amount: '₹420', time: '2 min ago', status: 'NEW' },
-  { id: 'TK-1023', items: 5, amount: '₹280', time: '6 min ago', status: 'PACKING' },
-  { id: 'TK-1022', items: 12, amount: '₹650', time: '11 min ago', status: 'READY' },
-];
+const PENDING_ORDERS: Array<{ id: string; items: number; amount: string; time: string; status: string }> = [];
 
 const QUICK_STATS = [
-  { id: '1', label: 'Today’s Orders', value: '47', icon: 'shopping-bag' },
-  { id: '2', label: 'Pending', value: '3', icon: 'clock' },
-  { id: '3', label: 'Ready', value: '5', icon: 'check-circle' },
-  { id: '4', label: 'Earnings', value: '₹12.4k', icon: 'trending-up' },
+  { id: '1', label: 'Today’s Orders', value: '0', icon: 'shopping-bag' },
+  { id: '2', label: 'Pending', value: '0', icon: 'clock' },
+  { id: '3', label: 'Ready', value: '0', icon: 'check-circle' },
+  { id: '4', label: 'Earnings', value: '₹0', icon: 'trending-up' },
 ];
 
-const LOW_STOCK = [
-  { id: '1', name: 'Amul Milk 1L', stock: 4 },
-  { id: '2', name: 'Fortune Oil 1L', stock: 2 },
-  { id: '3', name: 'Aashirvaad Atta 5kg', stock: 6 },
-];
+const LOW_STOCK: Array<{ id: string; name: string; stock: number }> = [];
 
 const VendorHomeScreen = ({ navigation }: any) => {
+  const { showDialog } = useFeedback();
   const [isLoading, setIsLoading] = useState(true);
   const [storeOpen, setStoreOpen] = useState(true);
+  const [togglingStore, setTogglingStore] = useState(false);
+  const [storeName, setStoreName] = useState('My Store');
+  const [storeId, setStoreId] = useState('');
+  const [quickStats, setQuickStats] = useState(QUICK_STATS);
+  const [pendingOrders, setPendingOrders] = useState(PENDING_ORDERS);
+  const [lowStockItems, setLowStockItems] = useState(LOW_STOCK);
   const [showLanguage, setShowLanguage] = useState(false);
   const insets = useSafeAreaInsets();
   const { language, setLanguage } = useLocalization();
@@ -82,9 +84,92 @@ const VendorHomeScreen = ({ navigation }: any) => {
   }, [storeOpen, dotScale]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 1100);
-    return () => clearTimeout(timer);
+    let active = true;
+
+    const loadVendorHome = async () => {
+      try {
+        const [dashboardRes, ordersRes, lowStockRes] = await Promise.allSettled([
+          vendorHomeApi.getDashboard(),
+          vendorHomeApi.getRecentOrders(5),
+          vendorHomeApi.getLowStockInventory(5),
+        ]);
+
+        if (!active) {
+          return;
+        }
+
+        if (dashboardRes.status === 'fulfilled') {
+          const d = dashboardRes.value;
+          setStoreName(d.storeName);
+          setStoreId(`#${d.vendorId.slice(-8).toUpperCase()}`);
+          setStoreOpen(d.isOpen);
+          const readyCount = d.ordersToday.byStatus?.ready_for_pickup ?? 0;
+          setQuickStats([
+            { id: '1', label: 'Today’s Orders', value: String(d.ordersToday.total), icon: 'shopping-bag' },
+            { id: '2', label: 'Pending', value: String(d.pendingCount), icon: 'clock' },
+            { id: '3', label: 'Ready', value: String(readyCount), icon: 'check-circle' },
+            { id: '4', label: 'Earnings', value: formatPaiseToRupees(d.revenueToday.gross), icon: 'trending-up' },
+          ]);
+        }
+
+        if (ordersRes.status === 'fulfilled') {
+          setPendingOrders(
+            ordersRes.value.data.slice(0, 5).map((o) => {
+              const totalPaise = o.grandTotal ?? o.pricing?.grandTotal ?? 0;
+              return {
+                id: o.orderNo || o.orderNumber || o.id,
+                items: o.itemCount ?? o.items?.reduce((sum, i) => sum + i.qty, 0) ?? 0,
+                amount: formatPaiseToRupees(totalPaise),
+                time: o.placedAt ? new Date(o.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
+                status: o.status.toUpperCase(),
+              };
+            }),
+          );
+        }
+
+        if (lowStockRes.status === 'fulfilled') {
+          setLowStockItems(
+            lowStockRes.value.data.slice(0, 5).map((item) => ({
+              id: item.productId || item.id || '',
+              name: item.name || item.productName || 'Product',
+              stock: item.stock,
+            })),
+          );
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    loadVendorHome();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const handleToggleStoreStatus = async () => {
+    if (togglingStore) {
+      return;
+    }
+    const nextOpen = !storeOpen;
+    setTogglingStore(true);
+    setStoreOpen(nextOpen);
+    try {
+      const res = await vendorHomeApi.setStoreStatus(nextOpen);
+      setStoreOpen(res.isOpen);
+    } catch (error) {
+      setStoreOpen(!nextOpen);
+      const message =
+        error instanceof ApiError
+          ? error.message
+          : 'Unable to update store status right now.';
+      showDialog('Store status failed', message);
+    } finally {
+      setTogglingStore(false);
+    }
+  };
 
   if (isLoading) {
     return <VendorHomeSkeleton />;
@@ -99,8 +184,8 @@ const VendorHomeScreen = ({ navigation }: any) => {
         <Animated.View style={[styles.header, { paddingTop: insets.top + 10 }, headerStyle]}>
           <View style={styles.headerTop}>
             <View style={{ flex: 1 }}>
-              <LocalizedText style={styles.storeName}>Green Basket Kirana</LocalizedText>
-              <LocalizedText style={styles.storeId}>Store ID: #TK-VB-8821</LocalizedText>
+              <LocalizedText style={styles.storeName}>{storeName}</LocalizedText>
+              <LocalizedText style={styles.storeId}>Store ID: {storeId}</LocalizedText>
             </View>
 
             <View style={styles.headerActions}>
@@ -122,7 +207,8 @@ const VendorHomeScreen = ({ navigation }: any) => {
                   { backgroundColor: storeOpen ? '#ffffff' : 'rgba(255,255,255,0.25)' },
                 ]}
                 scaleTo={0.92}
-                onPress={() => setStoreOpen(!storeOpen)}
+                onPress={handleToggleStoreStatus}
+                disabled={togglingStore}
               >
                 <LivePulseBeacon
                   color={storeOpen ? '#258B3E' : '#ef4444'}
@@ -145,7 +231,7 @@ const VendorHomeScreen = ({ navigation }: any) => {
 
           {/* Quick Stats */}
           <View style={styles.statsRow}>
-            {QUICK_STATS.map((stat, idx) => (
+            {quickStats.map((stat, idx) => (
               <Animated.View
                 key={stat.id}
                 style={[styles.statCardContainer, getStatCardStyle(idx)]}
@@ -191,7 +277,7 @@ const VendorHomeScreen = ({ navigation }: any) => {
             </TouchableOpacity>
           </View>
 
-          {PENDING_ORDERS.map((order, idx) => (
+          {pendingOrders.map((order, idx) => (
             <AnimatedEntranceView
               key={order.id}
               delay={400 + idx * 75}
@@ -264,7 +350,7 @@ const VendorHomeScreen = ({ navigation }: any) => {
             </TouchableOpacity>
           </View>
 
-          {LOW_STOCK.map((item, idx) => (
+          {lowStockItems.map((item, idx) => (
             <AnimatedEntranceView
               key={item.id}
               delay={560 + idx * 65}
