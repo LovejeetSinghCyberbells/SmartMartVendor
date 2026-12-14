@@ -64,7 +64,7 @@ describe('notificationsApi', () => {
       .mockResolvedValueOnce(
         mockJsonResponse(200, {
           data: [sample],
-          meta: { total: 1, page: 1, limit: 20, totalPages: 1 },
+          meta: { total: 1, page: 1, limit: 20, pages: 1 },
         }),
       )
       .mockResolvedValueOnce(mockJsonResponse(200, { count: 1 }))

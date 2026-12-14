@@ -24,7 +24,7 @@ export interface PaginatedNotifications {
     total: number;
     page: number;
     limit: number;
-    totalPages: number;
+    pages: number;
   };
 }
 
@@ -100,17 +100,6 @@ export function mapNotificationRow(row: NotificationRow): MappedNotification {
   };
 }
 
-async function withApiLog<T>(label: string, request: Promise<T>): Promise<T> {
-  try {
-    const res = await request;
-    console.log(`[notificationsApi] ${label} ->`, res);
-    return res;
-  } catch (err) {
-    console.warn(`[notificationsApi] ${label} FAILED ->`, err);
-    throw err;
-  }
-}
-
 export const notificationsApi = {
   listNotifications(params?: {
     page?: number;
@@ -123,43 +112,33 @@ export const notificationsApi = {
     if (params?.unreadOnly !== undefined) query.set('unreadOnly', String(params.unreadOnly));
     const qs = query.toString();
     const path = `/notifications${qs ? `?${qs}` : ''}`;
-    return withApiLog(`GET ${path}`, apiClient.get<PaginatedNotifications>(path));
+    return apiClient.get<PaginatedNotifications>(path);
   },
 
   getUnreadCount(): Promise<{ count: number }> {
-    return withApiLog('GET /notifications/unread-count', apiClient.get<{ count: number }>('/notifications/unread-count'));
+    return apiClient.get<{ count: number }>('/notifications/unread-count');
   },
 
   markRead(id: string): Promise<NotificationRow> {
-    return withApiLog(
-      `PATCH /notifications/${id}/read`,
-      apiClient.patch<NotificationRow>(`/notifications/${encodeURIComponent(id)}/read`),
-    );
+    return apiClient.patch<NotificationRow>(`/notifications/${encodeURIComponent(id)}/read`);
   },
 
   markAllRead(): Promise<{ updated: number }> {
-    return withApiLog('POST /notifications/read-all', apiClient.post<{ updated: number }>('/notifications/read-all'));
+    return apiClient.post<{ updated: number }>('/notifications/read-all');
   },
 
   deleteNotification(id: string): Promise<{ deleted: true } | void> {
-    return withApiLog(
-      `DELETE /notifications/${id}`,
-      apiClient.delete<{ deleted: true } | void>(`/notifications/${encodeURIComponent(id)}`),
+    return apiClient.delete<{ deleted: true } | void>(
+      `/notifications/${encodeURIComponent(id)}`,
     );
   },
 
   clearAllNotifications(): Promise<{ deleted: number } | void> {
-    return withApiLog(
-      'DELETE /notifications',
-      apiClient.delete<{ deleted: number } | void>('/notifications'),
-    );
+    return apiClient.delete<{ deleted: number } | void>('/notifications');
   },
 
   getPreferences(): Promise<NotificationPreferences> {
-    return withApiLog(
-      'GET /notifications/preferences',
-      apiClient.get<NotificationPreferences>('/notifications/preferences'),
-    );
+    return apiClient.get<NotificationPreferences>('/notifications/preferences');
   },
 
   updatePreferences(
@@ -171,9 +150,6 @@ export const notificationsApi = {
     if (typeof payload.sms === 'boolean') body.sms = payload.sms;
     if (typeof payload.orderUpdates === 'boolean') body.orderUpdates = payload.orderUpdates;
     if (typeof payload.offers === 'boolean') body.offers = payload.offers;
-    return withApiLog(
-      'PATCH /notifications/preferences',
-      apiClient.patch<NotificationPreferences>('/notifications/preferences', body),
-    );
+    return apiClient.patch<NotificationPreferences>('/notifications/preferences', body);
   },
 };

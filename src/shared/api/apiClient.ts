@@ -4,6 +4,41 @@ let webBaseUrl = 'http://49.13.70.253:9989';
 let accessToken: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
 
+const sensitiveResponseKey = /access.?token|refresh.?token|password|secret|authorization|cookie|otp|e-?mail|phone|mobile|address|latitude|longitude|location|coordinates?/i;
+const identityField = /^(name|fullName|firstName|lastName|displayName|username)$/i;
+const identityContainer = /^(user|customer|rider|deliveryPartner|profile|recipient)$/i;
+
+function sanitizeResponseForLogging(value: unknown, key = '', inIdentity = false): unknown {
+  if (
+    (sensitiveResponseKey.test(key) && typeof value !== 'boolean') ||
+    (inIdentity && identityField.test(key))
+  ) {
+    return '[REDACTED]';
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeResponseForLogging(item, key, inIdentity));
+  }
+  if (value !== null && typeof value === 'object') {
+    const identityContext = inIdentity || identityContainer.test(key);
+    return Object.fromEntries(
+      Object.entries(value).map(([childKey, childValue]) => [
+        childKey,
+        sanitizeResponseForLogging(childValue, childKey, identityContext),
+      ]),
+    );
+  }
+  return value;
+}
+
+function logApiResponse(method: string, path: string, status: number, payload?: unknown): void {
+  if (!__DEV__) return;
+  const endpoint = path.split('?')[0];
+  console.info(
+    `[API Response] ${method.toUpperCase()} ${endpoint} (${status})`,
+    sanitizeResponseForLogging(payload),
+  );
+}
+
 export function setApiBaseUrl(url: string): void {
   apiBaseUrl = url.replace(/\/+$/, '');
 }
@@ -114,11 +149,18 @@ export async function refreshAccessToken(timeoutMs = 3000): Promise<string | nul
       });
 
       if (!response.ok) {
+        const error = await parseErrorResponse(response.clone());
+        logApiResponse('POST', '/auth/refresh', response.status, {
+          message: error.message,
+          code: error.code,
+          details: error.details,
+        });
         setAccessToken(null);
         return null;
       }
 
       const data = (await response.json()) as { accessToken?: string };
+      logApiResponse('POST', '/auth/refresh', response.status, data);
       const nextToken = data.accessToken ?? null;
       setAccessToken(nextToken);
       return nextToken;
@@ -143,6 +185,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     _retried = false,
     ...init
   } = options;
+  const method = init.method ?? 'GET';
 
   const requestHeaders: Record<string, string> = {
     Accept: 'application/json',
@@ -179,6 +222,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (response.status === 401 && !anonymous && !_retried) {
+    const error = await parseErrorResponse(response.clone());
+    logApiResponse(method, path, response.status, {
+      message: error.message,
+      code: error.code,
+      details: error.details,
+    });
     const newToken = await refreshAccessToken();
     if (newToken) {
       return apiRequest<T>(path, { ...options, _retried: true });
@@ -186,18 +235,28 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (!response.ok) {
-    throw await parseErrorResponse(response);
+    const error = await parseErrorResponse(response);
+    logApiResponse(method, path, response.status, {
+      message: error.message,
+      code: error.code,
+      details: error.details,
+    });
+    throw error;
   }
 
   if (response.status === 204) {
+    logApiResponse(method, path, response.status);
     return undefined as T;
   }
 
   const text = await response.text();
   if (!text) {
+    logApiResponse(method, path, response.status);
     return undefined as T;
   }
-  return JSON.parse(text) as T;
+  const data = JSON.parse(text) as T;
+  logApiResponse(method, path, response.status, data);
+  return data;
 }
 
 export const apiClient = {

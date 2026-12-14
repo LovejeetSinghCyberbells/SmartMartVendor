@@ -1,12 +1,14 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
-import { View, StyleSheet, ScrollView, StatusBar, Animated, Easing, LayoutAnimation, Platform, UIManager } from 'react-native';
+import { View, StyleSheet, ScrollView, StatusBar, Animated, Easing, LayoutAnimation, Platform, UIManager, ActivityIndicator } from 'react-native';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import Icon from '@react-native-vector-icons/feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../auth/context/AuthContext';
 import { mapNotificationRow, notificationsApi } from '../services/notificationsApi';
 import { ScreenHeader } from '../../../shared/components/common';
+import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { ApiError } from '../../../shared/api/apiClient';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -40,8 +42,14 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [];
 const NotificationsScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
   const { isAuthenticated } = useAuth();
+  const { showToast } = useFeedback();
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [filter, setFilter] = useState<FilterId>('all');
+  const pageRef = useRef(0);
+  const pagesRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const requestIdRef = useRef(0);
 
   // Animations
   const headerAnim = useRef(new Animated.Value(0)).current;
@@ -83,25 +91,61 @@ const NotificationsScreen = ({ navigation }: any) => {
       })
     );
     Animated.stagger(40, anims).start();
-  }, []);
+  }, [filterAnim, headerAnim, itemAnims, listAnim]);
+
+  const loadNotificationsPage = useCallback(async (page: number, append: boolean) => {
+    if (!isAuthenticated) return;
+    if (append && (loadingMoreRef.current || pageRef.current >= pagesRef.current)) return;
+    const requestId = append ? requestIdRef.current : ++requestIdRef.current;
+    if (!append) {
+      pageRef.current = 0;
+      pagesRef.current = 0;
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    } else {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    }
+
+    try {
+      const result = await notificationsApi.listNotifications({ page, limit: 30 });
+      if (requestId !== requestIdRef.current) return;
+      const mapped = result.data.map(mapNotificationRow);
+      setNotifications((previous) => {
+        if (!append) return mapped;
+        const existingIds = new Set(previous.map((item) => item.id));
+        return [...previous, ...mapped.filter((item) => !existingIds.has(item.id))];
+      });
+      pageRef.current = result.meta.page;
+      pagesRef.current = result.meta.pages;
+    } catch (error) {
+      if (requestId === requestIdRef.current) {
+        showToast(error instanceof ApiError ? error.message : 'Could not load notifications.', 'error');
+      }
+    } finally {
+      if (requestId === requestIdRef.current && append) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [isAuthenticated, showToast]);
+
+  const loadMoreNotifications = useCallback(() => {
+    if (!loadingMoreRef.current && pageRef.current < pagesRef.current) {
+      loadNotificationsPage(pageRef.current + 1, true);
+    }
+  }, [loadNotificationsPage]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      return;
-    }
-    let active = true;
-    notificationsApi
-      .listNotifications({ limit: 30 })
-      .then((res) => {
-        if (active) {
-          setNotifications(res.data.map(mapNotificationRow));
-        }
-      })
-      .catch(() => {});
+    loadNotificationsPage(1, false);
+    const unsubscribe = navigation?.addListener?.('focus', () => {
+      loadNotificationsPage(1, false);
+    });
     return () => {
-      active = false;
+      requestIdRef.current += 1;
+      unsubscribe?.();
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, loadNotificationsPage, navigation]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -148,7 +192,7 @@ const NotificationsScreen = ({ navigation }: any) => {
       pulse.start();
       return () => pulse.stop();
     }
-  }, [filtered.length]);
+  }, [bellPulse, emptyAnim, filtered.length]);
 
   const animateLayout = () =>
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -158,21 +202,34 @@ const NotificationsScreen = ({ navigation }: any) => {
     setFilter(id);
   };
 
-  const markAllRead = () => {
+  const markAllRead = async () => {
     if (unreadCount === 0) return;
+    const previousNotifications = notifications;
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     if (isAuthenticated) {
-      notificationsApi.markAllRead().catch(() => {});
+      try {
+        await notificationsApi.markAllRead();
+      } catch (error) {
+        setNotifications(previousNotifications);
+        showToast(error instanceof ApiError ? error.message : 'Could not mark all notifications as read.', 'error');
+      }
     }
   };
 
-  const handlePress = (item: NotificationItem) => {
+  const handlePress = async (item: NotificationItem) => {
     if (!item.read) {
       setNotifications((prev) =>
         prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
       );
       if (isAuthenticated) {
-        notificationsApi.markRead(item.id).catch(() => {});
+        try {
+          await notificationsApi.markRead(item.id);
+        } catch (error) {
+          setNotifications((prev) =>
+            prev.map((n) => (n.id === item.id ? { ...n, read: false } : n))
+          );
+          showToast(error instanceof ApiError ? error.message : 'Could not mark notification as read.', 'error');
+        }
       }
     }
     if (item.type === 'order' && item.orderId) {
@@ -180,19 +237,47 @@ const NotificationsScreen = ({ navigation }: any) => {
     }
   };
 
-  const removeNotification = (id: string) => {
+  const removeNotification = async (id: string) => {
     animateLayout();
+    const targetIndex = notifications.findIndex((item) => item.id === id);
+    const target = targetIndex >= 0 ? notifications[targetIndex] : undefined;
     setNotifications((prev) => prev.filter((n) => n.id !== id));
     if (isAuthenticated) {
-      notificationsApi.deleteNotification(id).catch(() => {});
+      try {
+        await notificationsApi.deleteNotification(id);
+        await loadNotificationsPage(1, false);
+      } catch (error) {
+        if (target) {
+          setNotifications((prev) => {
+            if (prev.some((item) => item.id === id)) return prev;
+            const restored = [...prev];
+            restored.splice(Math.min(targetIndex, restored.length), 0, target);
+            return restored;
+          });
+        }
+        showToast(error instanceof ApiError ? error.message : 'Could not delete notification.', 'error');
+      }
     }
   };
 
   const clearAll = () => {
+    const previousPage = pageRef.current;
+    const previousPages = pagesRef.current;
+    requestIdRef.current += 1;
+    loadingMoreRef.current = false;
+    pageRef.current = 0;
+    pagesRef.current = 0;
+    setLoadingMore(false);
     animateLayout();
+    const previousNotifications = notifications;
     setNotifications([]);
     if (isAuthenticated) {
-      notificationsApi.clearAllNotifications().catch(() => {});
+      notificationsApi.clearAllNotifications().catch((error: unknown) => {
+        setNotifications(previousNotifications);
+        pageRef.current = previousPage;
+        pagesRef.current = previousPages;
+        showToast(error instanceof ApiError ? error.message : 'Could not clear notifications.', 'error');
+      });
     }
   };
 
@@ -243,6 +328,13 @@ const NotificationsScreen = ({ navigation }: any) => {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={300}
+        onScroll={({ nativeEvent }) => {
+          const nearBottom =
+            nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height >=
+            nativeEvent.contentSize.height - 200;
+          if (nearBottom) loadMoreNotifications();
+        }}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: insets.bottom + 30 },
@@ -445,6 +537,11 @@ const NotificationsScreen = ({ navigation }: any) => {
             </View>
           </View>
         ))}
+        {loadingMore && (
+          <View style={styles.loadingMore}>
+            <ActivityIndicator size="small" color="#258B3E" />
+          </View>
+        )}
       </ScrollView>
     </View>
   );
@@ -487,6 +584,10 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 20,
+  },
+  loadingMore: {
+    paddingVertical: 16,
+    alignItems: 'center',
   },
 
   // Summary
