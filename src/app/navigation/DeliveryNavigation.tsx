@@ -1,10 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   StyleSheet,
   ScrollView,
   StatusBar,
-  Animated,
   Platform,
   Modal,
   Alert,
@@ -25,6 +24,9 @@ import {
 } from '../../shared/components/common';
 import LogoutBottomSheet from '../../features/account/components/LogoutBottomSheet';
 import { useAuth } from '../../features/auth/context/AuthContext';
+import { vendorApi } from '../../features/vendor/services/vendorApi';
+import { vendorHomeApi } from '../../features/home/services/vendorHomeApi';
+import { vendorRealtimeSocket } from '../../shared/services/realtimeSocket';
 import { EmployeeHomeScreen } from '../../features/home';
 import { StoreBillingScreen } from '../../features/billing';
 import { StoreProductsScreen } from '../../features/inventory';
@@ -42,6 +44,7 @@ type FulfillmentStage = 'All' | 'To Pick' | 'Packing' | 'Ready for Rider';
 interface InStoreOrder {
   id: string;
   orderId: string;
+  rawStatus: string;
   stage: 'To Pick' | 'Packing' | 'Ready for Rider';
   itemsCount: number;
   aisle: string;
@@ -51,75 +54,79 @@ interface InStoreOrder {
   riderInfo?: string;
 }
 
-const IN_STORE_ORDERS: InStoreOrder[] = [
-  {
-    id: '1',
-    orderId: 'TK-1024',
-    stage: 'To Pick',
-    itemsCount: 8,
-    aisle: 'Aisle 2 • Dairy & Bakery',
-    priority: 'Urgent',
-    timeAgo: '2m ago',
-    targetMinutes: '4 mins target',
-  },
-  {
-    id: '2',
-    orderId: 'TK-1021',
-    stage: 'To Pick',
-    itemsCount: 5,
-    aisle: 'Aisle 1 • Fresh Veggies',
-    priority: 'High',
-    timeAgo: '5m ago',
-    targetMinutes: '6 mins target',
-  },
-  {
-    id: '3',
-    orderId: 'TK-1019',
-    stage: 'Packing',
-    itemsCount: 12,
-    aisle: 'Packing Station #2',
-    priority: 'High',
-    timeAgo: '8m ago',
-    targetMinutes: '3 mins target',
-  },
-  {
-    id: '4',
-    orderId: 'TK-1015',
-    stage: 'Ready for Rider',
-    itemsCount: 6,
-    aisle: 'Staging Counter Bay #4',
-    priority: 'Normal',
-    timeAgo: '12m ago',
-    targetMinutes: 'Bag #B-42 sealed',
-    riderInfo: 'Blinkit Rider #BL-89 arriving in 2 mins',
-  },
-  {
-    id: '5',
-    orderId: 'TK-1012',
-    stage: 'Ready for Rider',
-    itemsCount: 4,
-    aisle: 'Staging Counter Bay #1',
-    priority: 'Normal',
-    timeAgo: '15m ago',
-    targetMinutes: 'Bag #B-38 sealed',
-    riderInfo: 'Zomato Rider #ZM-14 assigned',
-  },
-];
+const mapFulfillmentStage = (rawStatus: string): 'To Pick' | 'Packing' | 'Ready for Rider' => {
+  const s = rawStatus.toLowerCase();
+  if (s === 'packing') return 'Packing';
+  if (s === 'ready_for_pickup' || s === 'assigned' || s === 'picked_up' || s === 'out_for_delivery') {
+    return 'Ready for Rider';
+  }
+  return 'To Pick';
+};
 
 const InStoreFulfillmentScreen = ({ navigation }: { navigation: any }) => {
   const insets = useSafeAreaInsets();
+  const { isAuthenticated } = useAuth();
   const { currentEmployee } = useStaffRole();
   const { permissions } = currentEmployee;
 
   const [activeStage, setActiveStage] = useState<FulfillmentStage>('All');
-  const [orders, setOrders] = useState<InStoreOrder[]>(IN_STORE_ORDERS);
+  const [orders, setOrders] = useState<InStoreOrder[]>([]);
+
+  const loadFulfillmentOrders = React.useCallback(async () => {
+    if (!isAuthenticated || !permissions.orders.view) {
+      return;
+    }
+    try {
+      const res = await vendorApi.listOrders({ limit: 40 });
+      const activeRows = (res.data || []).filter((o) => {
+        const s = o.status.toLowerCase();
+        return !['delivered', 'cancelled', 'rejected'].includes(s);
+      });
+      setOrders(
+        activeRows.map((o) => {
+          const stage = mapFulfillmentStage(o.status);
+          return {
+            id: o.id,
+            orderId: o.orderNo || o.orderNumber || o.id,
+            rawStatus: o.status,
+            stage,
+            itemsCount: o.itemCount ?? o.items?.reduce((sum, i) => sum + i.qty, 0) ?? 0,
+            aisle:
+              stage === 'Ready for Rider'
+                ? 'Staging Bay'
+                : stage === 'Packing'
+                  ? 'Packing Station'
+                  : 'Store Floor',
+            priority: o.status === 'placed' ? 'Urgent' : 'High',
+            timeAgo: o.placedAt
+              ? new Date(o.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              : 'Live',
+            targetMinutes: o.status.replace(/_/g, ' '),
+            riderInfo: stage === 'Ready for Rider' ? 'Waiting for rider pickup' : undefined,
+          };
+        }),
+      );
+    } catch {
+      // keep current state
+    }
+  }, [isAuthenticated, permissions.orders.view]);
+
+  useEffect(() => {
+    loadFulfillmentOrders();
+    const unsubCreated = vendorRealtimeSocket.on('order.created', loadFulfillmentOrders);
+    const unsubChanged = vendorRealtimeSocket.on('order.status_changed', loadFulfillmentOrders);
+    return () => {
+      unsubCreated();
+      unsubChanged();
+    };
+  }, [loadFulfillmentOrders]);
 
   const filteredOrders =
     activeStage === 'All'
       ? orders
       : orders.filter((o) => o.stage === activeStage);
 
-  const handleAdvanceStage = (orderId: string) => {
+  const handleAdvanceStage = async (orderId: string) => {
     const current = orders.find((o) => o.orderId === orderId);
     if (!current) return;
 
@@ -131,6 +138,29 @@ const InStoreFulfillmentScreen = ({ navigation }: { navigation: any }) => {
     if (current.stage === 'Packing' && !permissions.orders.update) {
       Alert.alert('Permission Restricted', 'You do not have permission to dispatch orders to riders.');
       return;
+    }
+
+    if (isAuthenticated && current.id) {
+      try {
+        if (current.rawStatus.toLowerCase() === 'placed') {
+          await vendorApi.acceptOrder(current.id);
+        } else if (current.stage === 'To Pick') {
+          await vendorApi.updateOrderStatus(current.id, 'packing');
+        } else if (current.stage === 'Packing') {
+          await vendorApi.updateOrderStatus(current.id, 'ready_for_pickup');
+        } else {
+          navigation.navigate('OrderDetail', {
+            orderId: current.id,
+            orderNo: current.orderId,
+          });
+          return;
+        }
+        await loadFulfillmentOrders();
+        return;
+      } catch (error) {
+        Alert.alert('Update failed', error instanceof Error ? error.message : 'Unable to advance order.');
+        return;
+      }
     }
 
     setOrders((prev) =>
@@ -308,10 +338,21 @@ const InStoreFulfillmentScreen = ({ navigation }: { navigation: any }) => {
 
 const StoreEmployeeProfileScreen = ({ navigation }: { navigation: any }) => {
   const insets = useSafeAreaInsets();
-  const { logout } = useAuth();
+  const { logout, isAuthenticated } = useAuth();
   const [showLogout, setShowLogout] = useState(false);
   const [showRoleModal, setShowRoleModal] = useState(false);
+  const [storeBadge, setStoreBadge] = useState('SmartMartKart Store');
   const { currentEmployee, allStaff, switchEmployee, pendingLeaveCount } = useStaffRole();
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    vendorHomeApi
+      .getDashboard()
+      .then((d) => {
+        setStoreBadge(`${d.storeName} (#${d.vendorId.slice(-6).toUpperCase()})`);
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
 
   const handleLogout = async () => {
     try {
@@ -495,7 +536,7 @@ const StoreEmployeeProfileScreen = ({ navigation }: { navigation: any }) => {
                   <Icon name="shield" size={11} color={colors.primary} style={{ marginRight: 4 }} />
                   <LocalizedText style={styles.empRoleText}>{currentEmployee.roleTitle}</LocalizedText>
                 </View>
-                <LocalizedText style={styles.empStoreText}>Green Basket Kirana (#TK-VB-8821)</LocalizedText>
+                <LocalizedText style={styles.empStoreText}>{storeBadge}</LocalizedText>
               </View>
             </View>
 

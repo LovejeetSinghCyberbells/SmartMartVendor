@@ -11,7 +11,7 @@ const SIMILAR_PRODUCTS = [
   { id: '2', name: 'Fortune Rice Bran Refined Oil', size: '5 L', price: '₹15', originalPrice: '₹18', image: 'https://cdn-icons-png.flaticon.com/512/2553/2553609.png' },
 ];
 const PRODUCT_DESCRIPTION =
-  'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Orci, sem feugiat ut nullam nisl orci, volutpat, felis. Nunc elit, et mattis commodo condimentum tellus et. Carefully selected for freshness and quality, this product is a reliable choice for your everyday needs.';
+  'Carefully selected for freshness and quality. Manage stock, pricing, and availability from your catalog.';
 
 interface SlideItem {
   id: string;
@@ -112,7 +112,6 @@ export const SharedTransitionOverlay = ({
     sourceLayout,
     isOverlayVisible,
     closeProduct,
-    openProduct,
   } = useSharedTransition();
 
   const [visible, setVisible] = useState(false);
@@ -365,7 +364,7 @@ export const SharedTransitionOverlay = ({
   };
 
   const openSimilarProduct = (product: (typeof SIMILAR_PRODUCTS)[number]) => {
-    similarCardRefs.current[product.id]?.measureInWindow((x, y, width, height) => {
+    similarCardRefs.current[product.id]?.measureInWindow((_x, _y, _width, _height) => {
      
     });
   };

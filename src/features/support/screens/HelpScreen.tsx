@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
-import LocalizedTextInput from '../../../shared/i18n/LocalizedTextInput';
 import { View, StyleSheet, ScrollView, StatusBar, Animated, Easing, LayoutAnimation, Linking, Platform, UIManager } from 'react-native';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import Icon from '@react-native-vector-icons/feather';
@@ -140,7 +139,7 @@ const FaqItem = ({
         useNativeDriver: true,
       }),
     ]).start();
-  }, [isOpen]);
+  }, [fade, isOpen, rotate]);
 
   return (
     <View style={!isLast && styles.faqDivider}>
@@ -263,7 +262,7 @@ const HelpScreen = ({ navigation }: any) => {
       delay: 620,
       useNativeDriver: true,
     }).start();
-  }, []);
+  }, [contactAnims, faqAnim, headerAnim, orderHelpAnim, searchAnim]);
 
   const filteredFaqs = useMemo(() => {
     const q = query.trim().toLowerCase();

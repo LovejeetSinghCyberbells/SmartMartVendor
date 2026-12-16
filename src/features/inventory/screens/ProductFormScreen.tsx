@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  View,
-  StyleSheet,
+  ActivityIndicator,
+  Alert,
   ScrollView,
   StatusBar,
+  StyleSheet,
+  Switch,
   TextInput,
-  Alert,
+  View,
 } from 'react-native';
+import { launchImageLibrary } from 'react-native-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '@react-native-vector-icons/feather';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
@@ -15,6 +18,7 @@ import { ScreenHeader, AnimatedEntranceView } from '../../../shared/components/c
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { getApiErrorMessage } from '../../../shared/api/apiClient';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { ApiError } from '../../../shared/api/apiClient';
 import { vendorApi, VendorCategoryRow, VendorProductUnit } from '../../vendor/services/vendorApi';
 
 const VALID_UNITS: VendorProductUnit[] = ['g', 'kg', 'ml', 'l', 'piece', 'pack', 'dozen'];
@@ -29,25 +33,100 @@ function parseUnitInput(raw: string): { unit: VendorProductUnit; unitValue: numb
 }
 
 const ProductFormScreen = ({ route, navigation }: any) => {
-  const product = route.params?.product;
-  const isEditing = !!product;
+  const paramProduct = route.params?.product;
+  const paramProductId: string | undefined = route.params?.productId || paramProduct?.id;
+  const initialBarcode: string = route.params?.barcode || paramProduct?.barcode || '';
+  const isEditing = Boolean(paramProduct || paramProductId);
   const insets = useSafeAreaInsets();
   const auth = useOptionalAuth();
   const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { showDialog, showToast } = useFeedback();
 
-  const [name, setName] = useState(product?.name || '');
-  const [category, setCategory] = useState(product?.category || '');
-  const [price, setPrice] = useState(String(product?.price ?? '').replace('₹', ''));
-  const [stock, setStock] = useState(String(product?.stock ?? ''));
-  const [unit, setUnit] = useState(product?.unit || '');
+  const [loadingDetail, setLoadingDetail] = useState(Boolean(isAuthenticated && paramProductId && !paramProduct));
+  const [name, setName] = useState(paramProduct?.name || '');
+  const [categoryId, setCategoryId] = useState<string>(paramProduct?.categoryId || '');
+  const [category, setCategory] = useState(paramProduct?.category || '');
+  const [price, setPrice] = useState(String(paramProduct?.price ?? '').replace(/[^\d.]/g, ''));
+  const [mrp, setMrp] = useState(String(paramProduct?.mrp ?? paramProduct?.price ?? '').replace(/[^\d.]/g, ''));
+  const [stock, setStock] = useState(String(paramProduct?.stock ?? ''));
+  const [initialStock, setInitialStock] = useState<number>(Number(paramProduct?.stock ?? 0));
+  const [lowStockThreshold, setLowStockThreshold] = useState(String(paramProduct?.lowStockThreshold ?? '10'));
+  const [sku, setSku] = useState(paramProduct?.sku || '');
+  const [barcode, setBarcode] = useState(initialBarcode);
+  const [isActive, setIsActive] = useState<boolean>(paramProduct?.isActive ?? true);
+  const [unit, setUnit] = useState(paramProduct?.unit || '1 piece');
+  const [pickedImage, setPickedImage] = useState<{ uri: string; type: string; fileSize: number } | null>(null);
   const [categories, setCategories] = useState<VendorCategoryRow[]>([]);
   const [saving, setSaving] = useState(false);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!isAuthenticated) return;
-    vendorApi.listCategories().then(setCategories).catch(() => {});
-  }, [isAuthenticated]);
+    let active = true;
+    vendorApi
+      .listCategories()
+      .then((cats) => {
+        if (!active) return;
+        setCategories(cats);
+        if (cats.length > 0) {
+          setCategoryId((prev) => prev || cats[0].id);
+          setCategory((prev: string) => prev || cats[0].name);
+        }
+      })
+      .catch(() => {});
+
+    if (paramProductId) {
+      Promise.allSettled([
+        vendorApi.getProduct(paramProductId),
+        vendorApi.getInventoryItem(paramProductId),
+      ])
+        .then(([prodRes, invRes]) => {
+          if (!active) return;
+          if (prodRes.status === 'fulfilled') {
+            const p = prodRes.value;
+            setName(p.name || '');
+            if (p.categoryId) setCategoryId(p.categoryId);
+            setPrice(String((p.price ?? 0) / 100));
+            setMrp(String((p.mrp ?? p.price ?? 0) / 100));
+            setSku(p.sku || '');
+            setBarcode(p.barcode || '');
+            setIsActive(p.isActive ?? true);
+            setUnit(`${p.unitValue ?? 1} ${p.unit ?? 'piece'}`);
+            if (typeof p.lowStockThreshold === 'number') {
+              setLowStockThreshold(String(p.lowStockThreshold));
+            }
+          }
+          if (invRes.status === 'fulfilled') {
+            const s = invRes.value.stock ?? 0;
+            setStock(String(s));
+            setInitialStock(s);
+            if (typeof invRes.value.lowStockThreshold === 'number') {
+              setLowStockThreshold(String(invRes.value.lowStockThreshold));
+            }
+          }
+        })
+        .finally(() => {
+          if (active) setLoadingDetail(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, paramProductId]);
+
+  const handlePickImage = async () => {
+    try {
+      const res = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.8 });
+      const asset = res.assets?.[0];
+      if (!asset?.uri) return;
+      setPickedImage({
+        uri: asset.uri,
+        type: asset.type || 'image/jpeg',
+        fileSize: asset.fileSize || 400_000,
+      });
+    } catch {
+      showToast('Could not open image picker.', 'error');
+    }
+  };
 
   const handleSave = async () => {
     if (!name.trim() || !price.trim() || !stock.trim()) {
@@ -59,7 +138,9 @@ const ProductFormScreen = ({ route, navigation }: any) => {
       return;
     }
     const priceNum = parseFloat(price);
+    const mrpNum = parseFloat(mrp) || priceNum;
     const stockNum = parseInt(stock, 10) || 0;
+    const thresholdNum = parseInt(lowStockThreshold, 10);
     if (isNaN(priceNum) || priceNum <= 0) {
       showDialog({ title: 'Invalid Price', message: 'Enter a valid rupee price.', type: 'warning' });
       return;
@@ -73,25 +154,34 @@ const ProductFormScreen = ({ route, navigation }: any) => {
     try {
       const parsed = parseUnitInput(unit || '1 piece');
       const pricePaise = Math.round(priceNum * 100);
-      if (isEditing && product?.id) {
-        await vendorApi.updateProduct(product.id, {
+      const mrpPaise = Math.max(pricePaise, Math.round(mrpNum * 100));
+      let savedProductId = paramProductId;
+
+      if (isEditing && paramProductId) {
+        await vendorApi.updateProduct(paramProductId, {
           name: name.trim(),
+          ...(categoryId ? { categoryId } : {}),
           unit: parsed.unit,
           unitValue: parsed.unitValue,
+          barcode: barcode.trim() || null,
           price: pricePaise,
-          mrp: pricePaise,
+          mrp: mrpPaise,
+          isActive,
         });
-        const prevStock = Number(product.stock ?? 0);
-        const delta = stockNum - prevStock;
-        if (delta !== 0) {
-          await vendorApi.adjustStock(product.id, {
+        const delta = stockNum - initialStock;
+        if (delta !== 0 || Number.isFinite(thresholdNum)) {
+          await vendorApi.adjustStock(paramProductId, {
             delta,
             reason: delta > 0 ? 'restock' : 'manual',
+            ...(Number.isFinite(thresholdNum) && thresholdNum >= 0
+              ? { lowStockThreshold: thresholdNum }
+              : {}),
           });
         }
       } else {
         const availableCats = categories.length > 0 ? categories : await vendorApi.listCategories();
         const matchedCat =
+          availableCats.find((c) => c.id === categoryId) ||
           availableCats.find((c) => c.name.toLowerCase().includes(category.trim().toLowerCase())) ||
           availableCats[0];
         if (!matchedCat?.id) {
@@ -99,17 +189,49 @@ const ProductFormScreen = ({ route, navigation }: any) => {
           setSaving(false);
           return;
         }
-        await vendorApi.createProduct({
+        const created = await vendorApi.createProduct({
           name: name.trim(),
           categoryId: matchedCat.id,
           unit: parsed.unit,
           unitValue: parsed.unitValue,
-          sku: `SKU-${Date.now().toString().slice(-6)}`,
-          mrp: pricePaise,
+          sku: sku.trim() || `SKU-${Date.now().toString().slice(-6)}`,
+          ...(barcode.trim() ? { barcode: barcode.trim() } : {}),
+          mrp: mrpPaise,
           price: pricePaise,
           openingStock: stockNum,
+          ...(Number.isFinite(thresholdNum) && thresholdNum >= 0
+            ? { lowStockThreshold: thresholdNum }
+            : {}),
+          isActive,
         });
+        savedProductId = created.id;
       }
+
+      if (pickedImage && savedProductId) {
+        try {
+          const presigned = await vendorApi.presignProductImage(
+            savedProductId,
+            pickedImage.type,
+            pickedImage.fileSize,
+          );
+          const blobRes = await fetch(pickedImage.uri);
+          if (blobRes.ok) {
+            const putRes = await fetch(presigned.uploadUrl, {
+              method: presigned.method || 'PUT',
+              headers: presigned.headers || { 'Content-Type': pickedImage.type },
+              body: await blobRes.blob(),
+            });
+            if (putRes.ok) {
+              await vendorApi.updateProduct(savedProductId, { images: [presigned.publicUrl] });
+            }
+          }
+        } catch (imgErr) {
+          if (imgErr instanceof ApiError && imgErr.status === 503) {
+            showToast('Product saved; image upload storage unavailable (HTTP 503).', 'info');
+          }
+        }
+      }
+
       showToast(
         isEditing ? 'Product updated successfully' : 'Product added successfully',
         'success',
@@ -120,6 +242,29 @@ const ProductFormScreen = ({ route, navigation }: any) => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDelete = () => {
+    if (!isEditing || !paramProductId) return;
+    Alert.alert('Delete Product', `Remove "${name || 'this product'}" from catalog?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          setSaving(true);
+          try {
+            await vendorApi.deleteProduct(paramProductId);
+            showToast('Product deleted', 'info');
+            navigation.goBack();
+          } catch (error) {
+            showToast(getApiErrorMessage(error, 'Could not delete product.'), 'error');
+          } finally {
+            setSaving(false);
+          }
+        },
+      },
+    ]);
   };
 
   return (
@@ -139,6 +284,7 @@ const ProductFormScreen = ({ route, navigation }: any) => {
       >
         <AnimatedEntranceView delay={60} direction="up" distance={20}>
           <View style={styles.formCard}>
+            {loadingDetail ? <ActivityIndicator color="#258B3E" style={{ marginVertical: 12 }} /> : null}
             <LocalizedText style={styles.label}>Product Name *</LocalizedText>
             <TextInput
               style={styles.input}
@@ -149,17 +295,39 @@ const ProductFormScreen = ({ route, navigation }: any) => {
             />
 
             <LocalizedText style={styles.label}>Category</LocalizedText>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. Dairy, Vegetables"
-              placeholderTextColor="#9ca3af"
-              value={category}
-              onChangeText={setCategory}
-            />
+            {categories.length > 0 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                {categories.map((cat) => {
+                  const selected = categoryId === cat.id;
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      style={[styles.catChip, selected && styles.catChipActive]}
+                      onPress={() => {
+                        setCategoryId(cat.id);
+                        setCategory(cat.name);
+                      }}
+                    >
+                      <LocalizedText style={[styles.catChipText, selected && styles.catChipTextActive]}>
+                        {cat.name}
+                      </LocalizedText>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            ) : (
+              <TextInput
+                style={styles.input}
+                placeholder="e.g. Dairy, Vegetables"
+                placeholderTextColor="#9ca3af"
+                value={category}
+                onChangeText={setCategory}
+              />
+            )}
 
             <View style={styles.row}>
               <View style={styles.half}>
-                <LocalizedText style={styles.label}>Price (₹) *</LocalizedText>
+                <LocalizedText style={styles.label}>Selling Price (₹) *</LocalizedText>
                 <TextInput
                   style={styles.input}
                   placeholder="0"
@@ -170,26 +338,99 @@ const ProductFormScreen = ({ route, navigation }: any) => {
                 />
               </View>
               <View style={styles.half}>
-                <LocalizedText style={styles.label}>Unit</LocalizedText>
+                <LocalizedText style={styles.label}>MRP (₹)</LocalizedText>
                 <TextInput
                   style={styles.input}
-                  placeholder="1kg / 1L"
+                  placeholder="0"
+                  placeholderTextColor="#9ca3af"
+                  keyboardType="numeric"
+                  value={mrp}
+                  onChangeText={setMrp}
+                />
+              </View>
+            </View>
+
+            <View style={styles.row}>
+              <View style={styles.half}>
+                <LocalizedText style={styles.label}>Unit (e.g. 1 kg / 500 ml)</LocalizedText>
+                <TextInput
+                  style={styles.input}
+                  placeholder="1 piece"
                   placeholderTextColor="#9ca3af"
                   value={unit}
                   onChangeText={setUnit}
                 />
               </View>
+              <View style={styles.half}>
+                <LocalizedText style={styles.label}>Current Stock *</LocalizedText>
+                <TextInput
+                  style={styles.input}
+                  placeholder="0"
+                  placeholderTextColor="#9ca3af"
+                  keyboardType="numeric"
+                  value={stock}
+                  onChangeText={setStock}
+                />
+              </View>
             </View>
 
-            <LocalizedText style={styles.label}>Current Stock *</LocalizedText>
+            <View style={styles.row}>
+              <View style={styles.half}>
+                <LocalizedText style={styles.label}>Low Stock Alert</LocalizedText>
+                <TextInput
+                  style={styles.input}
+                  placeholder="10"
+                  placeholderTextColor="#9ca3af"
+                  keyboardType="numeric"
+                  value={lowStockThreshold}
+                  onChangeText={setLowStockThreshold}
+                />
+              </View>
+              <View style={styles.half}>
+                <LocalizedText style={styles.label}>SKU</LocalizedText>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Auto"
+                  placeholderTextColor="#9ca3af"
+                  value={sku}
+                  editable={!isEditing}
+                  onChangeText={setSku}
+                />
+              </View>
+            </View>
+
+            <LocalizedText style={styles.label}>Barcode (EAN / UPC)</LocalizedText>
             <TextInput
               style={styles.input}
-              placeholder="0"
+              placeholder="Optional barcode"
               placeholderTextColor="#9ca3af"
-              keyboardType="numeric"
-              value={stock}
-              onChangeText={setStock}
+              value={barcode}
+              onChangeText={setBarcode}
             />
+
+            <View style={styles.switchRow}>
+              <LocalizedText style={styles.switchLabel}>Active for online orders</LocalizedText>
+              <Switch
+                value={isActive}
+                onValueChange={setIsActive}
+                trackColor={{ false: '#d1d5db', true: '#258B3E' }}
+                thumbColor="#ffffff"
+              />
+            </View>
+
+            <TouchableOpacity style={styles.photoBtn} onPress={handlePickImage}>
+              <Icon name="image" size={16} color="#258B3E" />
+              <LocalizedText style={styles.photoBtnText}>
+                {pickedImage ? 'Photo selected (will upload on save)' : 'Upload Product Photo'}
+              </LocalizedText>
+            </TouchableOpacity>
+
+            {isEditing && paramProductId ? (
+              <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete} disabled={saving}>
+                <Icon name="trash-2" size={15} color="#dc2626" />
+                <LocalizedText style={styles.deleteBtnText}>Delete Product</LocalizedText>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </AnimatedEntranceView>
 
@@ -289,6 +530,72 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: 'Poppins-SemiBold',
     color: '#ffffff',
+  },
+  catChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    marginRight: 8,
+    backgroundColor: '#ffffff',
+  },
+  catChipActive: {
+    backgroundColor: '#258B3E',
+    borderColor: '#258B3E',
+  },
+  catChipText: {
+    fontSize: 12,
+    fontFamily: 'Poppins-Medium',
+    color: '#374151',
+  },
+  catChipTextActive: {
+    color: '#ffffff',
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+  },
+  switchLabel: {
+    fontSize: 14,
+    fontFamily: 'Poppins-Medium',
+    color: '#1a1a1a',
+  },
+  photoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 14,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#eef8f0',
+    borderWidth: 1,
+    borderColor: '#cfe8d5',
+  },
+  photoBtnText: {
+    fontSize: 13,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#1b6d30',
+  },
+  deleteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+  },
+  deleteBtnText: {
+    fontSize: 13,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#dc2626',
   },
 });
 

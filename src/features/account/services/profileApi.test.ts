@@ -51,7 +51,9 @@ describe('profileApi', () => {
     const updated = await profileApi.updateProfile({
       name: '  Aman Kumar ',
       email: 'AMAN.K@Example.com',
-      phone: '9876543210',
+      phoneToken: 'phone-token-123',
+      currentPassword: 'Password123',
+      gender: 'male',
     });
     expect(updated.name).toBe('Aman Kumar');
     expect(fetchMock.mock.calls[1][0]).toBe('http://49.13.70.253:9988/api/v1/auth/me');
@@ -60,7 +62,9 @@ describe('profileApi', () => {
       body: JSON.stringify({
         name: 'Aman Kumar',
         email: 'aman.k@example.com',
-        phone: '9876543210',
+        phoneToken: 'phone-token-123',
+        currentPassword: 'Password123',
+        gender: 'male',
       }),
     });
   });

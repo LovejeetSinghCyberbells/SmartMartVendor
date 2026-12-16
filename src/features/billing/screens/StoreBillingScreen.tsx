@@ -4,7 +4,6 @@ import {
   StyleSheet,
   ScrollView,
   StatusBar,
-  Animated,
   Modal,
   Share,
   Dimensions,
@@ -19,7 +18,6 @@ import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacit
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import LocalizedTextInput from '../../../shared/i18n/LocalizedTextInput';
 import {
-  ScreenHeader,
   SearchBar,
   Badge,
   AnimatedEntranceView,
@@ -35,14 +33,9 @@ import { vendorPosApi } from '../services/vendorPosApi';
 import { colors } from '../../../shared/theme/colors';
 import { InvoiceDocumentView } from '../components/InvoiceDocumentView';
 import {
-  generateInvoiceHtml,
-  generateInvoicePdf,
-  generateInvoicePdfDataUri,
   generateInvoiceFileName,
-  generateInvoiceSmsMessage,
-  generateInvoiceWhatsAppMessage,
 } from '../utils/InvoiceDocumentGenerator';
-import { createInvoicePdf, buildInvoiceHtml, buildWhatsAppInvoiceMessage } from '../../../utils/invoicePdf';
+import { createInvoicePdf, buildWhatsAppInvoiceMessage } from '../../../utils/invoicePdf';
 
 interface SafeRNShare {
   open: (options: any) => Promise<any>;

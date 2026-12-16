@@ -6,9 +6,9 @@ import Icon from '@react-native-vector-icons/feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenHeader, Chip, ListItem, InfoBanner } from '../../../shared/components/common';
 
-const APP_NAME = 'Your Vendor & Employee App';
+const APP_NAME = 'SmartMartKart Vendor';
 const LAST_UPDATED = 'October 26, 2026';
-const SUPPORT_EMAIL = 'support@yourcompany.com';
+const SUPPORT_EMAIL = 'support@smartmartkart.com';
 
 interface TermsSection {
   id: string;
@@ -345,7 +345,7 @@ const TermsOfServiceScreen = ({ navigation }: any) => {
       delay: 300 + SECTIONS.length * 70,
       useNativeDriver: true,
     }).start();
-  }, []);
+  }, [chipsAnim, contactAnim, headerAnim, introAnim, sectionAnims]);
 
   useEffect(() => {
     Animated.spring(topBtnAnim, {
@@ -354,7 +354,7 @@ const TermsOfServiceScreen = ({ navigation }: any) => {
       tension: 70,
       useNativeDriver: true,
     }).start();
-  }, [showTop]);
+  }, [showTop, topBtnAnim]);
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const shouldShow = e.nativeEvent.contentOffset.y > 400;

@@ -1,5 +1,4 @@
 import React from 'react';
-import { Platform } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
 // Auth
@@ -8,17 +7,13 @@ import {
   OnboardingScreen as OnBoardingScreen,
   LoginScreen,
   SignupScreen,
+  ForgotPasswordScreen,
 } from '../../features/auth';
 
 // Account
 import {
-  AddressScreen,
-  AddEditAddressScreen,
   EditProfileScreen,
-  PaymentMethodsScreen,
-  AddPaymentMethodScreen,
   NotificationsScreen,
-  SettingsScreen,
 } from '../../features/account';
 
 // Support & Legal
@@ -94,6 +89,7 @@ const RootNavigation = () => {
       <Stack.Screen name="OnBoardingScreen" component={OnBoardingScreen} />
       <Stack.Screen name="LoginScreen" component={LoginScreen} />
       <Stack.Screen name="SignupScreen" component={SignupScreen} />
+      <Stack.Screen name="ForgotPasswordScreen" component={ForgotPasswordScreen} />
 
       {/* Main Vendor App */}
       <Stack.Screen name="MainNavigation" component={MainNavigation} />
@@ -106,13 +102,9 @@ const RootNavigation = () => {
       <Stack.Screen name="OrderDetail" component={OrderDetailScreen} />
 
       {/* Account */}
-      <Stack.Screen name="AddressScreen" component={AddressScreen} />
-      <Stack.Screen name="AddEditAddressScreen" component={AddEditAddressScreen} />
       <Stack.Screen name="EditProfileScreen" component={EditProfileScreen} />
-      <Stack.Screen name="PaymentMethodsScreen" component={PaymentMethodsScreen} />
-      <Stack.Screen name="AddPaymentMethodScreen" component={AddPaymentMethodScreen} />
       <Stack.Screen name="NotificationsScreen" component={NotificationsScreen} />
-      <Stack.Screen name="SettingsScreen" component={SettingsScreen} />
+      <Stack.Screen name="SettingsScreen" component={VendorSettingsScreen} />
 
       {/* Support & Legal */}
       <Stack.Screen name="HelpScreen" component={HelpScreen} />

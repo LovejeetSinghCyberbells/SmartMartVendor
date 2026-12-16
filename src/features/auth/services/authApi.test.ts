@@ -154,4 +154,27 @@ describe('authApi & apiClient', () => {
     await authApi.logout();
     expect(getAccessToken()).toBeNull();
   });
+
+  it('requests and resets password via /auth/forgot-password/*', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { requestId: 'fp-1', expiresInSec: 300 }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { reset: true }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const req = await authApi.requestPasswordResetOtp('ashu@yopmail.com');
+    expect(req.requestId).toBe('fp-1');
+
+    const res = await authApi.resetPassword({
+      requestId: 'fp-1',
+      otp: '123456',
+      newPassword: 'Password@2026',
+    });
+    expect(res.reset).toBe(true);
+    expect(fetchMock.mock.calls[1][0]).toBe('http://localhost:4000/api/v1/auth/forgot-password/reset');
+  });
 });

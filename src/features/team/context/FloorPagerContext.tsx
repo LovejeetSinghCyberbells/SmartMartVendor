@@ -4,6 +4,7 @@ import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { useStaffRole } from './StaffRoleContext';
 import { FloorAlertView, vendorFloorApi } from '../services/vendorFloorApi';
 import { safeVibrate, safeVibrationCancel } from '../../../shared/utils/vibration';
+import { vendorRealtimeSocket } from '../../../shared/services/realtimeSocket';
 
 export interface SummonAlert {
   id: string;
@@ -55,54 +56,6 @@ const FloorPagerContext = createContext<FloorPagerContextType>({
   cancelOutgoingCall: () => {},
 });
 
-const INITIAL_RECENT_ALERTS: SummonAlert[] = [
-  {
-    id: 'alert-init-1',
-    senderId: '1',
-    senderName: 'Sunita Rao',
-    senderRole: 'Store Manager',
-    targetEmployeeId: '2',
-    targetEmployeeName: 'Priya Sharma',
-    location: 'Manager Cabin #1',
-    message: 'Shift handoff and POS cash counter verification.',
-    isUrgentRing: false,
-    totalSeconds: 0,
-    remainingSeconds: 0,
-    timestamp: Date.now() - 35 * 60 * 1000,
-    status: 'ACKNOWLEDGED',
-  },
-  {
-    id: 'alert-init-2',
-    senderId: '1',
-    senderName: 'Sunita Rao',
-    senderRole: 'Store Manager',
-    targetEmployeeId: '3',
-    targetEmployeeName: 'Rahul Verma',
-    location: 'Dispatch Bay #4',
-    message: 'Blinkit order #TK-1024 rush pickup ready for sealing.',
-    isUrgentRing: true,
-    totalSeconds: 20,
-    remainingSeconds: 0,
-    timestamp: Date.now() - 75 * 60 * 1000,
-    status: 'ACKNOWLEDGED',
-  },
-  {
-    id: 'alert-init-3',
-    senderId: '1',
-    senderName: 'Sunita Rao',
-    senderRole: 'Store Manager',
-    targetEmployeeId: '4',
-    targetEmployeeName: 'Vikram Patel',
-    location: 'Aisle 1 • Produce',
-    message: 'Fresh vegetables shipment arrived at back dock.',
-    isUrgentRing: false,
-    totalSeconds: 0,
-    remainingSeconds: 0,
-    timestamp: Date.now() - 110 * 60 * 1000,
-    status: 'DISMISSED',
-  },
-];
-
 function mapAlertViewToSummon(a: FloorAlertView): SummonAlert {
   const isUrgent = a.kind === 'summon';
   const status: SummonAlert['status'] =
@@ -144,16 +97,20 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (!isAuthenticated) return;
     let active = true;
-    vendorFloorApi
-      .getActiveAlerts()
-      .then((alerts) => {
-        if (!active || !Array.isArray(alerts)) return;
-        const mapped = alerts.map(mapAlertViewToSummon);
-        if (mapped.length > 0) {
-          setActiveAlert(mapped[0]);
-        }
-      })
-      .catch(() => {});
+    const syncAlerts = () => {
+      vendorFloorApi
+        .getActiveAlerts()
+        .then((alerts) => {
+          if (!active || !Array.isArray(alerts)) return;
+          const mapped = alerts.map(mapAlertViewToSummon);
+          const targeted = mapped.find((m) => m.targetEmployeeId === currentEmployee.id) || mapped[0];
+          if (targeted) {
+            setActiveAlert(targeted);
+          }
+        })
+        .catch(() => {});
+    };
+    syncAlerts();
     if (currentEmployee.permissions?.staff?.manage) {
       vendorFloorApi
         .getAlertLog(1, 20)
@@ -164,10 +121,17 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
         })
         .catch(() => {});
     }
+    const unsubNotif = vendorRealtimeSocket.on('notification.created', (payload: any) => {
+      const type = String(payload?.type || '');
+      if (type.includes('summon') || type.includes('alert') || payload?.data?.kind === 'summon') {
+        syncAlerts();
+      }
+    });
     return () => {
       active = false;
+      unsubNotif();
     };
-  }, [isAuthenticated, currentEmployee.permissions?.staff?.manage]);
+  }, [isAuthenticated, currentEmployee.id, currentEmployee.permissions?.staff?.manage]);
 
   // Vibration Helpers
   const startVibration = () => {
@@ -195,9 +159,13 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
+  const activeAlertId = activeAlert?.id;
+  const isAlertUrgentRinging =
+    activeAlert?.status === 'RINGING' && Boolean(activeAlert?.isUrgentRing);
+
   // 20-Second Active Countdown Loop
   useEffect(() => {
-    if (activeAlert && activeAlert.status === 'RINGING' && activeAlert.isUrgentRing) {
+    if (isAlertUrgentRinging) {
       startVibration();
 
       timerRef.current = setInterval(() => {
@@ -239,7 +207,7 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       stopVibration();
     };
-  }, [activeAlert?.id, activeAlert?.status]);
+  }, [activeAlertId, isAlertUrgentRinging]);
 
   // Send Standard Cabin Notification
   const sendCabinNotification = (
@@ -376,7 +344,7 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
       timerRef.current = null;
     }
     if (isAuthenticated && !alertId.startsWith('test-') && !alertId.startsWith('ring-') && !alertId.startsWith('alert-')) {
-      vendorFloorApi.respondAlert(alertId, 'dismissed').catch(() => {});
+      vendorFloorApi.respondAlert(alertId, 'silenced').catch(() => {});
     }
 
     setActiveAlert((prev) => {
@@ -400,12 +368,25 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (
+      activeAlert &&
+      isAuthenticated &&
+      !activeAlert.id.startsWith('test-') &&
+      !activeAlert.id.startsWith('ring-') &&
+      !activeAlert.id.startsWith('alert-')
+    ) {
+      vendorFloorApi.respondAlert(activeAlert.id, 'silenced').catch(() => {});
+    }
     setActiveAlert(null);
   };
 
   // Incoming Urgent Ring (for employee receiving the summon)
   const activeIncomingAlert =
-    activeAlert && activeAlert.status === 'RINGING' ? activeAlert : null;
+    activeAlert &&
+    activeAlert.status === 'RINGING' &&
+    (!isAuthenticated || activeAlert.targetEmployeeId === currentEmployee.id)
+      ? activeAlert
+      : null;
 
   // Incoming Standard Notification (for employee receiving notice)
   const activeIncomingNotification =

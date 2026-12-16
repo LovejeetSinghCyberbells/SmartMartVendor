@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -25,6 +25,8 @@ import EmployeeCard from '../components/EmployeeCard';
 import TeamFilterTabs from '../components/TeamFilterTabs';
 import EmptyTeam from '../components/EmptyTeam';
 import { useStaffRole, LeaveRequest } from '../context/StaffRoleContext';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { AccessRequestView, vendorFloorApi } from '../services/vendorFloorApi';
 import { useFloorPager } from '../context/FloorPagerContext';
 import { useStaffChat } from '../context/StaffChatContext';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
@@ -62,12 +64,46 @@ const TeamManagementScreen = ({ navigation }: any) => {
     pendingLeaveCount,
     approveLeaveRequest,
     rejectLeaveRequest,
+    refreshTeam,
   } = useStaffRole();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { ringEmployeePhone, sendCabinNotification, recentAlerts } = useFloorPager();
   const { openDirectChatWithStaff } = useStaffChat();
   const { showToast } = useFeedback();
   const [activeFilter, setActiveFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [accessRequests, setAccessRequests] = useState<AccessRequestView[]>([]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    vendorFloorApi
+      .listAccessRequests({ scope: 'all', status: 'pending', limit: 20 })
+      .then((res) => {
+        if (active) setAccessRequests(res.data || []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const handleDecideAccess = async (id: string, approve: boolean) => {
+    try {
+      if (approve) {
+        await vendorFloorApi.approveAccessRequest(id);
+        await refreshTeam();
+        showToast('Access request approved', 'success');
+      } else {
+        await vendorFloorApi.rejectAccessRequest(id, 'Declined by store management');
+        showToast('Access request declined', 'info');
+      }
+      setAccessRequests((prev) => prev.filter((r) => r.id !== id));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to update access request.', 'error');
+    }
+  };
 
   // Quick Notification Sheet state
   const [selectedStaffForNotice, setSelectedStaffForNotice] = useState<any | null>(null);
@@ -276,6 +312,38 @@ const TeamManagementScreen = ({ navigation }: any) => {
           <Icon name="chevron-right" size={18} color="#9ca3af" />
         </TouchableOpacity>
       </AnimatedEntranceView>
+
+      {accessRequests.length > 0 ? (
+        <View style={styles.accessCard}>
+          <LocalizedText style={styles.accessTitle}>
+            {`Pending Access Requests (${accessRequests.length})`}
+          </LocalizedText>
+          {accessRequests.map((req) => (
+            <View key={req.id} style={styles.accessRow}>
+              <View style={{ flex: 1 }}>
+                <LocalizedText style={styles.accessName}>{req.staff?.name || 'Staff Member'}</LocalizedText>
+                <LocalizedText style={styles.accessPerms} numberOfLines={2}>
+                  {`${req.permissions.join(', ')}${req.reason ? ` — ${req.reason}` : ''}`}
+                </LocalizedText>
+              </View>
+              <View style={styles.accessActions}>
+                <TouchableOpacity
+                  style={styles.accessApproveBtn}
+                  onPress={() => handleDecideAccess(req.id, true)}
+                >
+                  <LocalizedText style={styles.accessApproveText}>Approve</LocalizedText>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.accessRejectBtn}
+                  onPress={() => handleDecideAccess(req.id, false)}
+                >
+                  <LocalizedText style={styles.accessRejectText}>Decline</LocalizedText>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       {/* Search */}
       <AnimatedEntranceView delay={60} direction="down" distance={12}>
@@ -1512,6 +1580,64 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: 'Poppins-SemiBold',
     color: '#ffffff',
+  },
+  accessCard: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+  },
+  accessTitle: {
+    fontSize: 13,
+    fontFamily: 'Poppins-Bold',
+    color: '#92400e',
+    marginBottom: 8,
+  },
+  accessRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    gap: 10,
+  },
+  accessName: {
+    fontSize: 13,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#1f2937',
+  },
+  accessPerms: {
+    fontSize: 11,
+    fontFamily: 'Poppins-Regular',
+    color: '#4b5563',
+  },
+  accessActions: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  accessApproveBtn: {
+    backgroundColor: '#258B3E',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  accessApproveText: {
+    fontSize: 11,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#ffffff',
+  },
+  accessRejectBtn: {
+    backgroundColor: '#fee2e2',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  accessRejectText: {
+    fontSize: 11,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#dc2626',
   },
 });
 

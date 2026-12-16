@@ -1,9 +1,14 @@
 import React, { useState } from 'react';
 import {
+  Alert,
+  Modal,
+  Platform,
+  KeyboardAvoidingView,
   View,
   StyleSheet,
   ScrollView,
   StatusBar,
+  TextInput,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '@react-native-vector-icons/feather';
@@ -12,8 +17,8 @@ import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacit
 import { ScreenHeader, AnimatedEntranceView, Badge } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { useStaffRole } from '../context/StaffRoleContext';
 import { vendorFloorApi } from '../services/vendorFloorApi';
-import { colors } from '../../../shared/theme/colors';
 
 interface NoticeItem {
   id: string;
@@ -85,8 +90,14 @@ const EmployeeNoticeBoardScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
   const auth = useOptionalAuth();
   const isAuthenticated = Boolean(auth?.isAuthenticated);
+  const { currentEmployee } = useStaffRole();
+  const canManageNotices = Boolean(currentEmployee?.permissions?.staff?.manage);
   const { showToast } = useFeedback();
   const [notices, setNotices] = useState<NoticeItem[]>(isAuthenticated ? [] : NOTICES);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newBody, setNewBody] = useState('');
+  const [savingNotice, setSavingNotice] = useState(false);
   const [likesState, setLikesState] = useState<Record<string, { count: number; liked: boolean }>>({
     '1': { count: 12, liked: false },
     '2': { count: 18, liked: false },
@@ -152,6 +163,62 @@ const EmployeeNoticeBoardScreen = ({ navigation }: any) => {
     }
   };
 
+  const handleCreateNotice = async () => {
+    if (!newTitle.trim() || !newBody.trim() || savingNotice) return;
+    setSavingNotice(true);
+    try {
+      const created = await vendorFloorApi.createNotice({
+        kind: 'notice',
+        title: newTitle.trim(),
+        body: newBody.trim(),
+      });
+      setNotices((prev) => [
+        {
+          id: created.id,
+          isPinned: created.pinned,
+          tag: created.pinned ? 'PINNED NOTICE' : 'STORE NOTICE',
+          tagColor: created.pinned ? '#d97706' : '#258B3E',
+          tagBg: created.pinned ? '#fef3c7' : '#EAF5ED',
+          title: created.title,
+          content: created.body,
+          author: created.author?.name || currentEmployee.name || 'Store Management',
+          date: 'Just now',
+          likes: created.likeCount ?? 0,
+        },
+        ...prev,
+      ]);
+      setNewTitle('');
+      setNewBody('');
+      setShowCreateModal(false);
+      showToast('Notice posted to board!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not post notice.', 'error');
+    } finally {
+      setSavingNotice(false);
+    }
+  };
+
+  const handleDeleteNotice = (id: string) => {
+    Alert.alert('Delete Notice', 'Remove this notice from the board?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            if (isAuthenticated) {
+              await vendorFloorApi.deleteNotice(id);
+            }
+            setNotices((prev) => prev.filter((n) => n.id !== id));
+            showToast('Notice removed', 'info');
+          } catch (err: any) {
+            showToast(err?.message || 'Could not delete notice.', 'error');
+          }
+        },
+      },
+    ]);
+  };
+
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <StatusBar barStyle="dark-content" />
@@ -160,6 +227,16 @@ const EmployeeNoticeBoardScreen = ({ navigation }: any) => {
         title="Store Notice Board"
         onBack={() => navigation.goBack()}
         showBorder={false}
+        rightElement={
+          canManageNotices && isAuthenticated ? (
+            <TouchableOpacity
+              style={styles.postHeaderBtn}
+              onPress={() => setShowCreateModal(true)}
+            >
+              <Icon name="plus" size={20} color="#258B3E" />
+            </TouchableOpacity>
+          ) : undefined
+        }
       />
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -188,7 +265,14 @@ const EmployeeNoticeBoardScreen = ({ navigation }: any) => {
                     textColor={item.tagColor}
                     size="sm"
                   />
-                  <LocalizedText style={styles.noticeDate}>{item.date}</LocalizedText>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <LocalizedText style={styles.noticeDate}>{item.date}</LocalizedText>
+                    {canManageNotices && isAuthenticated ? (
+                      <TouchableOpacity onPress={() => handleDeleteNotice(item.id)}>
+                        <Icon name="trash-2" size={14} color="#dc2626" />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
                 </View>
 
                 <LocalizedText style={styles.noticeTitle}>{item.title}</LocalizedText>
@@ -229,6 +313,55 @@ const EmployeeNoticeBoardScreen = ({ navigation }: any) => {
           );
         })}
       </ScrollView>
+
+      <Modal
+        transparent
+        visible={showCreateModal}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setShowCreateModal(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={styles.modalCard}>
+            <LocalizedText style={styles.modalHeading}>Post Store Notice</LocalizedText>
+            <TextInput
+              style={styles.modalField}
+              placeholder="Notice title"
+              placeholderTextColor="#9ca3af"
+              value={newTitle}
+              onChangeText={setNewTitle}
+            />
+            <TextInput
+              style={[styles.modalField, { height: 90, textAlignVertical: 'top' }]}
+              placeholder="Write announcement details..."
+              placeholderTextColor="#9ca3af"
+              multiline
+              value={newBody}
+              onChangeText={setNewBody}
+            />
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowCreateModal(false)}
+              >
+                <LocalizedText style={styles.modalCancelText}>Cancel</LocalizedText>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalSubmitBtn}
+                disabled={savingNotice}
+                onPress={handleCreateNotice}
+              >
+                <LocalizedText style={styles.modalSubmitText}>
+                  {savingNotice ? 'Posting...' : 'Post Notice'}
+                </LocalizedText>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 };
@@ -328,6 +461,63 @@ const styles = StyleSheet.create({
   },
   likeCountActive: {
     color: '#258B3E',
+  },
+  postHeaderBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#EAF5ED',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 18,
+    padding: 18,
+  },
+  modalHeading: {
+    fontSize: 17,
+    fontFamily: 'Poppins-Bold',
+    color: '#111827',
+    marginBottom: 12,
+  },
+  modalField: {
+    backgroundColor: '#f3f4f6',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: '#111827',
+    marginBottom: 10,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    fontFamily: 'Poppins-SemiBold',
+    color: '#4b5563',
+  },
+  modalSubmitBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#258B3E',
+    alignItems: 'center',
+  },
+  modalSubmitText: {
+    fontFamily: 'Poppins-Bold',
+    color: '#ffffff',
   },
 });
 

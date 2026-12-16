@@ -3,6 +3,7 @@ import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { useStaffRole } from './StaffRoleContext';
 import { FloorChatMessageView, vendorFloorApi } from '../services/vendorFloorApi';
 import { safeVibrate } from '../../../shared/utils/vibration';
+import { vendorRealtimeSocket } from '../../../shared/services/realtimeSocket';
 
 export interface ChatAttachment {
   type: 'order' | 'product' | 'location';
@@ -207,11 +208,49 @@ export const StaffChatProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [isAuthenticated, currentEmployee.id, mapFloorMsg]);
 
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return vendorRealtimeSocket.on('team.message', (payload: any) => {
+      if (!payload || typeof payload.body !== 'string') return;
+      const fromId = String(payload.from?.id || payload.senderId || '');
+      if (fromId === currentEmployee.id) return;
+      const thread = String(payload.thread || 'floor');
+      const convId =
+        thread === 'floor' || payload.kind === 'channel'
+          ? 'channel-store-floor'
+          : getDirectConvId(currentEmployee.id, fromId);
+      const mapped = mapFloorMsg(
+        {
+          id: String(payload.id || `sock-${Date.now()}`),
+          from: {
+            id: fromId,
+            name: String(payload.from?.name || payload.senderName || 'Colleague'),
+          },
+          mine: false,
+          body: payload.body,
+          at: typeof payload.at === 'string' ? payload.at : new Date().toISOString(),
+        },
+        convId,
+      );
+      setAllMessages((prev) => {
+        const list = prev[convId] || [];
+        if (list.some((m) => m.id === mapped.id)) return prev;
+        return { ...prev, [convId]: [...list, mapped] };
+      });
+      if (activeConvId !== convId) {
+        setServerUnreadByConv((prev) => ({
+          ...prev,
+          [convId]: (prev[convId] || 0) + 1,
+        }));
+      }
+    });
+  }, [isAuthenticated, activeConvId, currentEmployee.id, mapFloorMsg]);
+
   // Auto-replies generator based on colleague's assigned role
   const generateSimulatedReply = (
     incomingText: string,
     partnerRole: string,
-    partnerName: string
+    _partnerName: string
   ): string => {
     const textLower = incomingText.toLowerCase();
 
@@ -447,7 +486,6 @@ export const StaffChatProvider: React.FC<{ children: React.ReactNode }> = ({
     if (activeConversation) {
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
-      const isDirect = activeConversation.type === 'direct';
       const partnerId = activeConversation.otherParticipantId;
       const partner = allStaff.find((s) => s.id === partnerId) || allStaff.find((s) => s.id !== currentEmployee.id);
 

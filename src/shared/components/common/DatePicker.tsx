@@ -4,7 +4,6 @@ import {
   StyleSheet,
   StyleProp,
   ViewStyle,
-  TextStyle,
 } from 'react-native';
 import Icon from '@react-native-vector-icons/feather';
 import LocalizedText from '../../i18n/LocalizedText';

@@ -27,7 +27,7 @@ const CustomButton = ({
     iconSize = 20,
     color = '#258B3E',
     textColor = 'white',
-    width = '100%',
+    width: _width = '100%',
     height = 55,
     style,
     textStyle,
@@ -53,7 +53,7 @@ const CustomButton = ({
         } else {
             cartAnim.setValue(0);
         }
-    }, [isLoading, buttonWidth]);
+    }, [buttonWidth, cartAnim, isLoading]);
 
     // Default base style for the button
     const defaultButtonStyle: ViewStyle = {

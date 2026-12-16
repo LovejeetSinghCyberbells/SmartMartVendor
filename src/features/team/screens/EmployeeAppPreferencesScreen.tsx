@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '@react-native-vector-icons/feather';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
-import { ScreenHeader, AnimatedEntranceView, Badge } from '../../../shared/components/common';
+import { ScreenHeader, AnimatedEntranceView } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { useFloorPager } from '../context/FloorPagerContext';
 import { useStaffRole } from '../context/StaffRoleContext';

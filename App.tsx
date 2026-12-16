@@ -147,11 +147,9 @@ function AppNavigation() {
         <RootNavigation />
       </NavigationContainer>
       <SharedTransitionOverlay
-        onNavigateToCart={() => pushWithOverlayHidden('CartScreen')}
-        onNavigateToShop={() => pushWithOverlayHidden('ShopDetailsScreen')}
-        onNavigateToReviews={(item) =>
-          pushWithOverlayHidden('ReviewsScreen', { item })
-        }
+        onNavigateToCart={() => pushWithOverlayHidden('VendorOrders')}
+        onNavigateToShop={() => pushWithOverlayHidden('StoreProducts')}
+        onNavigateToReviews={() => pushWithOverlayHidden('StoreProducts')}
       />
       <ManagerSummonOverlay />
     </>

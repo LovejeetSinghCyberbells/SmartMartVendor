@@ -19,7 +19,6 @@ import { useStaffChat, ChatAttachment } from '../context/StaffChatContext';
 import { useStaffRole } from '../context/StaffRoleContext';
 import { useFloorPager } from '../context/FloorPagerContext';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
-import { colors } from '../../../shared/theme/colors';
 
 const SMART_QUICK_REPLIES = [
   'On my way to the cabin!',
@@ -106,7 +105,7 @@ const TeamChatConversationScreen = ({ navigation }: any) => {
         a3.stop();
       };
     }
-  }, [isPartnerTyping]);
+  }, [dot1, dot2, dot3, isPartnerTyping]);
 
   useEffect(() => {
     // Scroll to bottom on new messages

@@ -5,6 +5,13 @@
 <key>UIAppFonts</key>
 <array>
   <string>Feather.ttf</string>
+  <string>Ionicons.ttf</string>
+  <string>MaterialIcons.ttf</string>
+  <string>Poppins-Bold.ttf</string>
+  <string>Poppins-Medium.ttf</string>
+  <string>Poppins-Regular.ttf</string>
+  <string>Poppins-SemiBold.ttf</string>
+  <string>Poppins-Thin.ttf</string>
 </array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
@@ -48,6 +55,8 @@
 	<string>Tokri Vendor requires camera access to scan product barcodes and take item photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Tokri Vendor requires photo library access to pick barcode images and store documents.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>SmartMartKart Vendor uses Face ID to unlock the app when biometric lock is enabled.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

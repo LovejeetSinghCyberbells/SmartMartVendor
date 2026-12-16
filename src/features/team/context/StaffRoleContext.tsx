@@ -124,6 +124,10 @@ export interface EmployeePermissions {
   billing: CrudBillingPermissions;
   orders: CrudOrdersPermissions;
   staff: CrudStaffPermissions;
+  earningsView?: boolean;
+  ridersManage?: boolean;
+  storeManage?: boolean;
+  rawPermissions?: string[];
 
   // Backwards-compatible convenience helpers
   canManageOrders: boolean;
@@ -157,21 +161,32 @@ export function permissionsArrayToCrud(perms: string[]): EmployeePermissions {
       view: set.has('staff.manage'),
       manage: set.has('staff.manage'),
     },
+    earningsView: set.has('earnings.view'),
+    ridersManage: set.has('riders.manage'),
+    storeManage: set.has('store.manage'),
+    rawPermissions: Array.from(set),
   });
 }
 
 export function crudToPermissionsArray(crud: EmployeePermissions): string[] {
-  const out: string[] = [];
-  if (crud.products.view) out.push('products.view');
-  if (crud.products.create || crud.products.delete) out.push('products.manage');
-  if (crud.products.update) out.push('inventory.adjust');
-  if (crud.billing.view) out.push('billing.view');
-  if (crud.billing.create || crud.billing.update) out.push('billing.create');
-  if (crud.billing.delete) out.push('billing.void');
-  if (crud.orders.view) out.push('orders.view');
-  if (crud.orders.create || crud.orders.update || crud.orders.delete) out.push('orders.update');
-  if (crud.staff.manage) out.push('staff.manage');
-  return Array.from(new Set(out));
+  const out = new Set<string>(crud.rawPermissions || []);
+  const toggle = (perm: string, on: boolean) => {
+    if (on) out.add(perm);
+    else out.delete(perm);
+  };
+  toggle('products.view', crud.products.view);
+  toggle('products.manage', crud.products.create || crud.products.delete);
+  toggle('inventory.adjust', crud.products.update);
+  toggle('billing.view', crud.billing.view);
+  toggle('billing.create', crud.billing.create || crud.billing.update);
+  toggle('billing.void', crud.billing.delete);
+  toggle('orders.view', crud.orders.view);
+  toggle('orders.update', crud.orders.create || crud.orders.update || crud.orders.delete);
+  toggle('staff.manage', crud.staff.manage);
+  if (crud.earningsView !== undefined) toggle('earnings.view', crud.earningsView);
+  if (crud.ridersManage !== undefined) toggle('riders.manage', crud.ridersManage);
+  if (crud.storeManage !== undefined) toggle('store.manage', crud.storeManage);
+  return Array.from(out);
 }
 
 export function createPermissions(crud: {
@@ -179,6 +194,10 @@ export function createPermissions(crud: {
   billing?: Partial<CrudBillingPermissions>;
   orders?: Partial<CrudOrdersPermissions>;
   staff?: Partial<CrudStaffPermissions>;
+  earningsView?: boolean;
+  ridersManage?: boolean;
+  storeManage?: boolean;
+  rawPermissions?: string[];
 }): EmployeePermissions {
   const products: CrudProductsPermissions = {
     view: !!crud.products?.view,
@@ -208,6 +227,10 @@ export function createPermissions(crud: {
     billing,
     orders,
     staff,
+    earningsView: crud.earningsView,
+    ridersManage: crud.ridersManage,
+    storeManage: crud.storeManage,
+    rawPermissions: crud.rawPermissions,
     canManageOrders: orders.view || orders.create || orders.update,
     canCreateBills: billing.view || billing.create,
     canManageInventory: products.view || products.create || products.update,
@@ -671,6 +694,10 @@ export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
             billing: mergedBilling,
             orders: mergedOrders,
             staff: mergedStaff,
+            earningsView: emp.permissions.earningsView,
+            ridersManage: emp.permissions.ridersManage,
+            storeManage: emp.permissions.storeManage,
+            rawPermissions: emp.permissions.rawPermissions,
           });
           nextFullPerms = fullPermissions;
 

@@ -6,6 +6,7 @@ import Icon from '@react-native-vector-icons/feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../auth/context/AuthContext';
 import { mapNotificationRow, notificationsApi } from '../services/notificationsApi';
+import { vendorRealtimeSocket } from '../../../shared/services/realtimeSocket';
 import { ScreenHeader } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { ApiError } from '../../../shared/api/apiClient';
@@ -108,7 +109,11 @@ const NotificationsScreen = ({ navigation }: any) => {
     }
 
     try {
-      const result = await notificationsApi.listNotifications({ page, limit: 30 });
+      const result = await notificationsApi.listNotifications({
+        page,
+        limit: 30,
+        category: filter === 'all' ? undefined : filter,
+      });
       if (requestId !== requestIdRef.current) return;
       const mapped = result.data.map(mapNotificationRow);
       setNotifications((previous) => {
@@ -128,7 +133,24 @@ const NotificationsScreen = ({ navigation }: any) => {
         setLoadingMore(false);
       }
     }
-  }, [isAuthenticated, showToast]);
+  }, [filter, isAuthenticated, showToast]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return vendorRealtimeSocket.on('notification.created', (payload: any) => {
+      if (!payload || typeof payload.id !== 'string') return;
+      const mapped = mapNotificationRow({
+        id: payload.id,
+        type: typeof payload.type === 'string' ? payload.type : 'system',
+        title: typeof payload.title === 'string' ? payload.title : 'Notification',
+        body: typeof payload.body === 'string' ? payload.body : '',
+        data: payload.data && typeof payload.data === 'object' ? payload.data : null,
+        readAt: null,
+        createdAt: typeof payload.createdAt === 'string' ? payload.createdAt : new Date().toISOString(),
+      });
+      setNotifications((prev) => (prev.some((n) => n.id === mapped.id) ? prev : [mapped, ...prev]));
+    });
+  }, [isAuthenticated]);
 
   const loadMoreNotifications = useCallback(() => {
     if (!loadingMoreRef.current && pageRef.current < pagesRef.current) {

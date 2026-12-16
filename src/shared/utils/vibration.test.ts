@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform, Vibration } from 'react-native';
+import { Vibration } from 'react-native';
 import {
   checkVibratePermission,
   safeVibrate,

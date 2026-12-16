@@ -1,9 +1,10 @@
 // VendorHomeScreen.tsx
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   StyleSheet,
   ScrollView,
+  RefreshControl,
   StatusBar,
   Animated,
   Text as NativeText,
@@ -23,16 +24,24 @@ import {
   AnimatedSectionWrapper,
 } from '../components/animations';
 import { formatPaiseToRupees, vendorHomeApi } from '../services/vendorHomeApi';
+import { vendorRealtimeSocket } from '../../../shared/services/realtimeSocket';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { ApiError } from '../../../shared/api/apiClient';
 
-const PENDING_ORDERS: Array<{ id: string; items: number; amount: string; time: string; status: string }> = [];
+const PENDING_ORDERS: Array<{
+  id: string;
+  backendOrderId: string;
+  items: number;
+  amount: string;
+  time: string;
+  status: string;
+}> = [];
 
 const QUICK_STATS = [
   { id: '1', label: 'Today’s Orders', value: '0', icon: 'shopping-bag' },
   { id: '2', label: 'Pending', value: '0', icon: 'clock' },
   { id: '3', label: 'Ready', value: '0', icon: 'check-circle' },
-  { id: '4', label: 'Earnings', value: '₹0', icon: 'trending-up' },
+  { id: '4', label: 'Net Earnings', value: '₹0', icon: 'trending-up' },
 ];
 
 const LOW_STOCK: Array<{ id: string; name: string; stock: number }> = [];
@@ -47,6 +56,8 @@ const VendorHomeScreen = ({ navigation }: any) => {
   const [quickStats, setQuickStats] = useState(QUICK_STATS);
   const [pendingOrders, setPendingOrders] = useState(PENDING_ORDERS);
   const [lowStockItems, setLowStockItems] = useState(LOW_STOCK);
+  const [sparklinePoints, setSparklinePoints] = useState<number[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
   const [showLanguage, setShowLanguage] = useState(false);
   const insets = useSafeAreaInsets();
   const { language, setLanguage } = useLocalization();
@@ -83,71 +94,82 @@ const VendorHomeScreen = ({ navigation }: any) => {
     }
   }, [storeOpen, dotScale]);
 
-  useEffect(() => {
-    let active = true;
+  const loadVendorHome = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    try {
+      const [dashboardRes, ordersRes, lowStockRes] = await Promise.allSettled([
+        vendorHomeApi.getDashboard(),
+        vendorHomeApi.getRecentOrders(12),
+        vendorHomeApi.getLowStockInventory(5),
+      ]);
 
-    const loadVendorHome = async () => {
-      try {
-        const [dashboardRes, ordersRes, lowStockRes] = await Promise.allSettled([
-          vendorHomeApi.getDashboard(),
-          vendorHomeApi.getRecentOrders(5),
-          vendorHomeApi.getLowStockInventory(5),
+      if (dashboardRes.status === 'fulfilled') {
+        const d = dashboardRes.value;
+        setStoreName(d.storeName);
+        setStoreId(`#${d.vendorId.slice(-8).toUpperCase()}`);
+        setStoreOpen(d.isOpen);
+        const readyCount = d.ordersToday.byStatus?.ready_for_pickup ?? 0;
+        const netToday = d.revenueToday.net ?? d.revenueToday.gross ?? 0;
+        setQuickStats([
+          { id: '1', label: 'Today’s Orders', value: String(d.ordersToday.total), icon: 'shopping-bag' },
+          { id: '2', label: 'Pending', value: String(d.pendingCount), icon: 'clock' },
+          { id: '3', label: 'Ready', value: String(readyCount), icon: 'check-circle' },
+          { id: '4', label: 'Net Earnings', value: formatPaiseToRupees(netToday), icon: 'trending-up' },
         ]);
-
-        if (!active) {
-          return;
-        }
-
-        if (dashboardRes.status === 'fulfilled') {
-          const d = dashboardRes.value;
-          setStoreName(d.storeName);
-          setStoreId(`#${d.vendorId.slice(-8).toUpperCase()}`);
-          setStoreOpen(d.isOpen);
-          const readyCount = d.ordersToday.byStatus?.ready_for_pickup ?? 0;
-          setQuickStats([
-            { id: '1', label: 'Today’s Orders', value: String(d.ordersToday.total), icon: 'shopping-bag' },
-            { id: '2', label: 'Pending', value: String(d.pendingCount), icon: 'clock' },
-            { id: '3', label: 'Ready', value: String(readyCount), icon: 'check-circle' },
-            { id: '4', label: 'Earnings', value: formatPaiseToRupees(d.revenueToday.gross), icon: 'trending-up' },
-          ]);
-        }
-
-        if (ordersRes.status === 'fulfilled') {
-          setPendingOrders(
-            ordersRes.value.data.slice(0, 5).map((o) => {
-              const totalPaise = o.grandTotal ?? o.pricing?.grandTotal ?? 0;
-              return {
-                id: o.orderNo || o.orderNumber || o.id,
-                items: o.itemCount ?? o.items?.reduce((sum, i) => sum + i.qty, 0) ?? 0,
-                amount: formatPaiseToRupees(totalPaise),
-                time: o.placedAt ? new Date(o.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
-                status: o.status.toUpperCase(),
-              };
-            }),
+        if (Array.isArray(d.sparkline)) {
+          setSparklinePoints(
+            d.sparkline.map((p) => (typeof p === 'number' ? p : p.net ?? p.gross ?? p.orders ?? 0)),
           );
-        }
-
-        if (lowStockRes.status === 'fulfilled') {
-          setLowStockItems(
-            lowStockRes.value.data.slice(0, 5).map((item) => ({
-              id: item.productId || item.id || '',
-              name: item.name || item.productName || 'Product',
-              stock: item.stock,
-            })),
-          );
-        }
-      } finally {
-        if (active) {
-          setIsLoading(false);
         }
       }
-    };
 
-    loadVendorHome();
-    return () => {
-      active = false;
-    };
+      if (ordersRes.status === 'fulfilled') {
+        const liveOrders = ordersRes.value.data.filter(
+          (o) => !['delivered', 'cancelled', 'rejected'].includes(o.status.toLowerCase()),
+        );
+        setPendingOrders(
+          liveOrders.slice(0, 5).map((o) => {
+            const totalPaise = o.grandTotal ?? o.pricing?.grandTotal ?? 0;
+            return {
+              id: o.orderNo || o.orderNumber || o.id,
+              backendOrderId: o.id,
+              items: o.itemCount ?? o.items?.reduce((sum, i) => sum + i.qty, 0) ?? 0,
+              amount: formatPaiseToRupees(totalPaise),
+              time: o.placedAt ? new Date(o.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
+              status: o.status.toUpperCase(),
+            };
+          }),
+        );
+      }
+
+      if (lowStockRes.status === 'fulfilled') {
+        setLowStockItems(
+          lowStockRes.value.data.slice(0, 5).map((item) => ({
+            id: item.productId || item.id || '',
+            name: item.name || item.productName || 'Product',
+            stock: item.stock,
+          })),
+        );
+      }
+    } finally {
+      setIsLoading(false);
+      setRefreshing(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadVendorHome(false);
+    const unsubCreated = vendorRealtimeSocket.on('order.created', () => {
+      loadVendorHome(false);
+    });
+    const unsubChanged = vendorRealtimeSocket.on('order.status_changed', () => {
+      loadVendorHome(false);
+    });
+    return () => {
+      unsubCreated();
+      unsubChanged();
+    };
+  }, [loadVendorHome]);
 
   const handleToggleStoreStatus = async () => {
     if (togglingStore) {
@@ -178,7 +200,18 @@ const VendorHomeScreen = ({ navigation }: any) => {
   return (
     <View style={[styles.root, { backgroundColor: isHeaderLanded ? '#258B3E' : '#ffffff' }]}>
       <StatusBar barStyle={isHeaderLanded ? 'light-content' : 'dark-content'} />
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadVendorHome(true)}
+            colors={['#258B3E']}
+            tintColor="#258B3E"
+          />
+        }
+      >
         
         {/* ===== HEADER ===== */}
         <Animated.View style={[styles.header, { paddingTop: insets.top + 10 }, headerStyle]}>
@@ -288,7 +321,12 @@ const VendorHomeScreen = ({ navigation }: any) => {
                 style={styles.orderCard}
                 activeOpacity={0.85}
                 scaleTo={0.96}
-                onPress={() => navigation.navigate('OrderDetail', { orderId: order.id })}
+                onPress={() =>
+                  navigation.navigate('OrderDetail', {
+                    orderId: order.backendOrderId,
+                    orderNo: order.id,
+                  })
+                }
               >
                 <View style={styles.orderLeft}>
                   <LocalizedText style={styles.orderId}>{order.id}</LocalizedText>
@@ -303,6 +341,18 @@ const VendorHomeScreen = ({ navigation }: any) => {
               </TouchableOpacity>
             </AnimatedEntranceView>
           ))}
+          {sparklinePoints.length > 0 ? (
+            <View style={styles.sparklineCard}>
+              <LocalizedText style={styles.sparklineTitle}>7-Day Revenue Trend</LocalizedText>
+              <View style={styles.sparklineBars}>
+                {sparklinePoints.map((val, i) => {
+                  const maxVal = Math.max(1, ...sparklinePoints);
+                  const h = Math.max(6, Math.round((val / maxVal) * 34));
+                  return <View key={i} style={[styles.sparklineBar, { height: h }]} />;
+                })}
+              </View>
+            </View>
+          ) : null}
         </AnimatedSectionWrapper>
 
         {/* ===== QUICK ACTIONS ===== */}
@@ -369,6 +419,18 @@ const VendorHomeScreen = ({ navigation }: any) => {
               </TouchableOpacity>
             </AnimatedEntranceView>
           ))}
+          {sparklinePoints.length > 0 ? (
+            <View style={styles.sparklineCard}>
+              <LocalizedText style={styles.sparklineTitle}>7-Day Revenue Trend</LocalizedText>
+              <View style={styles.sparklineBars}>
+                {sparklinePoints.map((val, i) => {
+                  const maxVal = Math.max(1, ...sparklinePoints);
+                  const h = Math.max(6, Math.round((val / maxVal) * 34));
+                  return <View key={i} style={[styles.sparklineBar, { height: h }]} />;
+                })}
+              </View>
+            </View>
+          ) : null}
         </AnimatedSectionWrapper>
 
         <View style={{ height: 30 }} />
@@ -680,6 +742,33 @@ const styles = StyleSheet.create({
     fontFamily: 'Poppins-Regular',
     color: '#6b7280',
     marginTop: 1,
+  },
+  sparklineCard: {
+    marginHorizontal: 16,
+    marginTop: 10,
+    backgroundColor: '#f6faf7',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e2efe6',
+  },
+  sparklineTitle: {
+    fontSize: 12,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#1b6d30',
+    marginBottom: 8,
+  },
+  sparklineBars: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    height: 36,
+    gap: 6,
+  },
+  sparklineBar: {
+    flex: 1,
+    borderRadius: 4,
+    backgroundColor: '#258B3E',
   },
 });
 

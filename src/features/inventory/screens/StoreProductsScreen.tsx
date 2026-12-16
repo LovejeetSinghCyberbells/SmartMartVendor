@@ -4,7 +4,6 @@ import {
   StyleSheet,
   ScrollView,
   StatusBar,
-  Animated,
   Modal,
   Alert,
 } from 'react-native';
@@ -14,9 +13,7 @@ import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacit
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import LocalizedTextInput from '../../../shared/i18n/LocalizedTextInput';
 import {
-  ScreenHeader,
   SearchBar,
-  Badge,
   FilterTabs,
   AnimatedEntranceView,
 } from '../../../shared/components/common';
@@ -51,35 +48,43 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
   const { isAuthenticated } = useAuth();
 
   const [products, setProducts] = useState<StoreProduct[]>(INITIAL_STORE_PRODUCTS);
+  const [categoryNames, setCategoryNames] = useState<string[]>([]);
 
   useEffect(() => {
     if (!isAuthenticated) {
       setProducts([]);
+      setCategoryNames([]);
       return;
     }
     let active = true;
     Promise.all([
       vendorApi.listProducts(1, 50),
       vendorApi.listInventory({ limit: 50 }).catch(() => ({ data: [] })),
+      vendorApi.listCategories().catch(() => []),
     ])
-      .then(([prodRes, invRes]) => {
+      .then(([prodRes, invRes, catsRes]) => {
         if (!active) return;
         const stockById = new Map<string, number>();
         for (const inv of invRes.data || []) {
           stockById.set(inv.productId || inv.id || '', inv.stock ?? 0);
         }
+        const catMap = new Map<string, string>();
+        for (const cat of catsRes || []) {
+          catMap.set(cat.id, cat.name);
+        }
+        setCategoryNames((catsRes || []).map((c) => c.name));
         const mapped: StoreProduct[] = (prodRes.data || []).map((row) => {
-          const stock = stockById.get(row.id) ?? 0;
+          const stock = stockById.get(row.id) ?? row.stock ?? 0;
           return {
             id: row.id,
             name: row.name || 'Product',
-            category: row.categoryId || 'General',
+            category: (row.categoryId && catMap.get(row.categoryId)) || 'General',
             price: Math.round((row.price ?? 0) / 100),
             stock,
-            unit: row.unit || '1 unit',
+            unit: row.unitValue ? `${row.unitValue} ${row.unit || 'pc'}` : row.unit || '1 pc',
             isAvailable: row.isActive ?? stock > 0,
-            aisle: '',
-            barcode: '',
+            aisle: row.aisleKey || '',
+            barcode: row.barcode || '',
           };
         });
         setProducts(mapped);
@@ -107,7 +112,17 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
   const [addAisle, setAddAisle] = useState('Aisle 2 • Dairy Chiller');
   const [addBarcode, setAddBarcode] = useState('');
 
-  const categories = ['All', 'Dairy', 'Pantry', 'Flours', 'Snacks', 'Beverages', 'Veggies', 'Bakery'];
+  const categories = useMemo(() => {
+    const derived = Array.from(
+      new Set([
+        ...categoryNames,
+        ...products.map((p) => p.category).filter((c) => c && c !== 'General'),
+      ]),
+    );
+    return derived.length > 0
+      ? ['All', ...derived]
+      : ['All', 'Dairy', 'Pantry', 'Flours', 'Snacks', 'Beverages', 'Veggies', 'Bakery'];
+  }, [categoryNames, products]);
 
   // Update Stock
   const handleAdjustStock = async (productId: string, delta: number) => {
@@ -115,6 +130,7 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
       Alert.alert('Permission Restricted', 'You do not have permission to update product stock.');
       return;
     }
+    const previousProducts = products;
     setProducts((prev) =>
       prev.map((item) => {
         if (item.id === productId) {
@@ -135,6 +151,7 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
           reason: delta >= 0 ? 'restock' : 'manual',
         });
       } catch (err: any) {
+        setProducts(previousProducts);
         Alert.alert('Stock Update Failed', err?.message || 'Could not save stock change.');
       }
     }
@@ -146,6 +163,7 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
       Alert.alert('Permission Restricted', 'You do not have permission to change product status.');
       return;
     }
+    const previousProducts = products;
     let nextState = false;
     setProducts((prev) =>
       prev.map((item) => {
@@ -163,6 +181,7 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
       try {
         await vendorApi.updateProduct(productId, { isActive: nextState });
       } catch (err: any) {
+        setProducts(previousProducts);
         Alert.alert('Update Failed', err?.message || 'Could not update product status.');
       }
     }
@@ -176,6 +195,7 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
       Alert.alert('Invalid Price', 'Please enter a valid product price');
       return;
     }
+    const previousProducts = products;
     const targetId = editingProduct.id;
     const pricePaise = Math.round(priceNum * 100);
 
@@ -190,6 +210,7 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
       try {
         await vendorApi.updateProduct(targetId, { price: pricePaise, mrp: pricePaise });
       } catch (err: any) {
+        setProducts(previousProducts);
         Alert.alert('Price Update Failed', err?.message || 'Could not update product price.');
       }
     }
@@ -220,11 +241,17 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
           Alert.alert('Category Required', 'Please create a store category first.');
           return;
         }
+        const unitMatch = addUnit.trim().toLowerCase().match(/^(\d+)\s*([a-z]+)?$/);
+        const unitVal = unitMatch ? Math.max(1, parseInt(unitMatch[1], 10)) : 1;
+        const unitRaw = unitMatch?.[2] || addUnit.trim().toLowerCase();
+        const unitKind = (['g', 'kg', 'ml', 'l', 'piece', 'pack', 'dozen'].includes(unitRaw)
+          ? unitRaw
+          : 'piece') as 'g' | 'kg' | 'ml' | 'l' | 'piece' | 'pack' | 'dozen';
         const created = await vendorApi.createProduct({
           name: addName.trim(),
           categoryId: matchedCat.id,
-          unit: 'piece',
-          unitValue: 1,
+          unit: unitKind,
+          unitValue: unitVal,
           sku: skuCode,
           ...(addBarcode.trim() ? { barcode: addBarcode.trim() } : {}),
           mrp: pricePaise,
@@ -290,11 +317,13 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
+            const previousProducts = products;
             setProducts((prev) => prev.filter((p) => p.id !== productId));
             if (isAuthenticated) {
               try {
                 await vendorApi.deleteProduct(productId);
               } catch (err: any) {
+                setProducts(previousProducts);
                 Alert.alert('Delete Failed', err?.message || 'Could not delete product.');
               }
             }

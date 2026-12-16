@@ -27,6 +27,8 @@ const MOCK_PRODUCTS: Array<{
   category: string;
   price: string;
   stock: number;
+  lowStockThreshold?: number;
+  isLowStock?: boolean;
   unit: string;
   image?: string;
 }> = [];
@@ -51,6 +53,8 @@ const InventoryScreen = ({ navigation }: any) => {
         category: 'Store Catalog',
         price: row.price !== undefined ? formatPaiseToRupees(row.price) : '₹0',
         stock: row.stock ?? 0,
+        lowStockThreshold: row.lowStockThreshold ?? 10,
+        isLowStock: Boolean(row.isLowStock),
         unit: row.unit || '1 pc',
         image: 'https://cdn-icons-png.flaticon.com/512/3194/3194591.png',
       }));
@@ -74,8 +78,9 @@ const InventoryScreen = ({ navigation }: any) => {
         p.name.toLowerCase().includes(search.toLowerCase()) ||
         p.category.toLowerCase().includes(search.toLowerCase());
       let matchesFilter = true;
-      if (activeFilter === 'IN_STOCK') matchesFilter = p.stock > 10;
-      else if (activeFilter === 'LOW') matchesFilter = p.stock > 0 && p.stock <= 10;
+      const itemIsLow = p.isLowStock ?? (p.stock > 0 && p.stock <= (p.lowStockThreshold ?? 10));
+      if (activeFilter === 'IN_STOCK') matchesFilter = p.stock > 0 && !itemIsLow;
+      else if (activeFilter === 'LOW') matchesFilter = p.stock > 0 && itemIsLow;
       else if (activeFilter === 'OUT') matchesFilter = p.stock === 0;
 
       return matchesSearch && matchesFilter;
@@ -83,10 +88,12 @@ const InventoryScreen = ({ navigation }: any) => {
   }, [activeFilter, products, search]);
 
   const counts = useMemo(() => {
+    const isLow = (p: (typeof products)[number]) =>
+      p.isLowStock ?? (p.stock > 0 && p.stock <= (p.lowStockThreshold ?? 10));
     return {
       ALL: products.length,
-      IN_STOCK: products.filter((p) => p.stock > 10).length,
-      LOW: products.filter((p) => p.stock > 0 && p.stock <= 10).length,
+      IN_STOCK: products.filter((p) => p.stock > 0 && !isLow(p)).length,
+      LOW: products.filter((p) => p.stock > 0 && isLow(p)).length,
       OUT: products.filter((p) => p.stock === 0).length,
     };
   }, [products]);

@@ -7,9 +7,7 @@ import {
   ScrollView,
   StatusBar,
   Animated,
-  Platform,
   Image,
-  Alert,
   Linking,
 } from 'react-native';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
@@ -21,9 +19,10 @@ import PhotoPickerSheet from '../components/PhotoPickerSheet';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { ScreenHeader } from '../../../shared/components/common';
 import { useAuth } from '../../auth/context/AuthContext';
+import type { Gender } from '../../auth/services/authApi';
 import { ApiError } from '../../../shared/api/apiClient';
 import { profileApi } from '../services/profileApi';
-import { isValidEmail, isValidName, isValidPhoneNumber } from '../../auth/utils/authValidation';
+import { isValidEmail, isValidName } from '../../auth/utils/authValidation';
 
 const MAX_PHOTO_MB = 5;
 const PICKER_BASE = {
@@ -38,10 +37,12 @@ const EditProfileScreen = ({ navigation }: any) => {
   const { showDialog, showConfirm, showToast } = useFeedback();
   const { user, isAuthenticated, refreshProfile } = useAuth();
 
-  const [name, setName] = useState(user?.name || 'John Doe');
-  const [phone, setPhone] = useState(user?.phone || '+1 202 555 0147');
-  const [email, setEmail] = useState(user?.email || 'john.doe@email.com');
-  const [gender, setGender] = useState('Male');
+  const [name, setName] = useState(user?.name || '');
+  const [phone, setPhone] = useState(user?.phone || '');
+  const [email, setEmail] = useState(user?.email || '');
+  const [initialEmail, setInitialEmail] = useState(user?.email || '');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [gender, setGender] = useState<Gender | null>(user?.gender ?? null);
 
   const [photo, setPhoto] = useState<Asset | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -79,7 +80,7 @@ const EditProfileScreen = ({ navigation }: any) => {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [avatarAnim, buttonAnim, formAnim, headerAnim]);
 
   // ---------------------------------------------------------- photo
 
@@ -164,7 +165,16 @@ const EditProfileScreen = ({ navigation }: any) => {
         if (!active) return;
         setName(me.name || '');
         if (me.phone) setPhone(me.phone);
-        if (me.email) setEmail(me.email);
+        if (me.email) {
+          setEmail(me.email);
+          setInitialEmail(me.email);
+        } else {
+          setEmail('');
+          setInitialEmail('');
+        }
+        if (me.gender !== undefined) {
+          setGender(me.gender ?? null);
+        }
       })
       .catch(() => {});
     return () => {
@@ -176,8 +186,8 @@ const EditProfileScreen = ({ navigation }: any) => {
     if (saving) return;
 
     const trimmedName = name.trim();
-    const trimmedEmail = email.trim();
-    const cleanedPhone = phone.replace(/\D/g, '').slice(-10);
+    const trimmedEmail = email.trim().toLowerCase();
+    const emailChanged = trimmedEmail !== (initialEmail || '').trim().toLowerCase();
 
     if (!isValidName(trimmedName)) {
       showDialog('Invalid name', 'Full name must be between 2 and 80 characters.');
@@ -187,8 +197,8 @@ const EditProfileScreen = ({ navigation }: any) => {
       showDialog('Invalid email', 'Please enter a valid email address.');
       return;
     }
-    if (isAuthenticated && !isValidPhoneNumber(cleanedPhone)) {
-      showDialog('Invalid phone', 'Enter a valid 10-digit phone number.');
+    if (emailChanged && !currentPassword) {
+      showDialog('Password required', 'Enter your current password to update your email address.');
       return;
     }
 
@@ -197,8 +207,8 @@ const EditProfileScreen = ({ navigation }: any) => {
       if (isAuthenticated) {
         await profileApi.updateProfile({
           name: trimmedName,
-          email: trimmedEmail || undefined,
-          phone: cleanedPhone,
+          ...(emailChanged ? { email: trimmedEmail || null, currentPassword } : {}),
+          ...(gender !== null ? { gender } : {}),
         });
         await refreshProfile();
       }
@@ -327,11 +337,11 @@ const EditProfileScreen = ({ navigation }: any) => {
               <Icon name="phone" size={18} color="#9e9e9e" style={styles.inputIcon} />
               <LocalizedTextInput
                 style={styles.input}
-                placeholder="Enter phone number"
+                placeholder="Registered phone number"
                 placeholderTextColor="#9e9e9e"
                 keyboardType="phone-pad"
+                editable={false}
                 value={phone}
-                onChangeText={setPhone}
               />
             </View>
 
@@ -350,23 +360,45 @@ const EditProfileScreen = ({ navigation }: any) => {
               />
             </View>
 
+            {email.trim().toLowerCase() !== (initialEmail || '').trim().toLowerCase() ? (
+              <>
+                <LocalizedText style={styles.label}>Current Password (required for email change)</LocalizedText>
+                <View style={styles.inputWrapper}>
+                  <Icon name="lock" size={18} color="#9e9e9e" style={styles.inputIcon} />
+                  <LocalizedTextInput
+                    style={styles.input}
+                    placeholder="Enter current password"
+                    placeholderTextColor="#9e9e9e"
+                    secureTextEntry
+                    autoCapitalize="none"
+                    value={currentPassword}
+                    onChangeText={setCurrentPassword}
+                  />
+                </View>
+              </>
+            ) : null}
+
             {/* Gender */}
             <LocalizedText style={styles.label}>Gender</LocalizedText>
             <View style={styles.genderRow}>
-              {['Male', 'Female', 'Other'].map((g) => (
+              {([
+                { id: 'male', label: 'Male' },
+                { id: 'female', label: 'Female' },
+                { id: 'other', label: 'Other' },
+              ] as const).map((g) => (
                 <TouchableOpacity
-                  key={g}
-                  style={[styles.genderChip, gender === g && styles.genderChipActive]}
-                  onPress={() => setGender(g)}
+                  key={g.id}
+                  style={[styles.genderChip, gender === g.id && styles.genderChipActive]}
+                  onPress={() => setGender(g.id)}
                   activeOpacity={0.8}
                 >
                   <LocalizedText
                     style={[
                       styles.genderChipText,
-                      gender === g && styles.genderChipTextActive,
+                      gender === g.id && styles.genderChipTextActive,
                     ]}
                   >
-                    {g}
+                    {g.label}
                   </LocalizedText>
                 </TouchableOpacity>
               ))}

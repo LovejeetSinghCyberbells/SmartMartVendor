@@ -19,7 +19,6 @@ import {
   Chip,
   CalendarPicker,
   formatReadableDate,
-  Divider,
 } from '../../../shared/components/common';
 import {
   useStaffRole,
@@ -29,7 +28,6 @@ import {
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { vendorFloorApi } from '../services/vendorFloorApi';
-import { colors } from '../../../shared/theme/colors';
 
 const DAYS_OF_WEEK = [
   { day: 'Mon', date: '21', status: 'present', hours: '8.2h' },
@@ -61,6 +59,7 @@ const EmployeeShiftAttendanceScreen = ({ navigation }: any) => {
     applyLeaveRequest,
     approveLeaveRequest,
     rejectLeaveRequest,
+    refreshTeam,
   } = useStaffRole();
   const { showToast } = useFeedback();
 
@@ -151,7 +150,7 @@ const EmployeeShiftAttendanceScreen = ({ navigation }: any) => {
         pulseLoop.stop();
       };
     }
-  }, [isOnDuty]);
+  }, [isOnDuty, pulseAnim]);
 
   const formatTimer = (totalSecs: number) => {
     const hrs = Math.floor(totalSecs / 3600);
@@ -576,6 +575,28 @@ const EmployeeShiftAttendanceScreen = ({ navigation }: any) => {
                         </LocalizedText>
                       </View>
                     )}
+
+                    {/* Cancel own pending leave */}
+                    {isAuthenticated && isPending && item.employeeId === currentEmployee.id ? (
+                      <TouchableOpacity
+                        style={[styles.managerRejectBtn, { marginTop: 8 }]}
+                        scaleTo={0.94}
+                        onPress={async () => {
+                          try {
+                            await vendorFloorApi.cancelLeave(item.id);
+                            await refreshTeam();
+                            showToast('Leave request cancelled', 'info');
+                          } catch (err: any) {
+                            showToast(err?.message || 'Unable to cancel leave request.', 'error');
+                          }
+                        }}
+                      >
+                        <Icon name="x" size={13} color="#dc2626" style={{ marginRight: 4 }} />
+                        <LocalizedText style={styles.managerRejectBtnText}>
+                          Cancel Request
+                        </LocalizedText>
+                      </TouchableOpacity>
+                    ) : null}
 
                     {/* Manager action buttons if pending */}
                     {isManager && isPending && (

@@ -64,7 +64,7 @@ const MessageBubble = ({ message }: { message: Message }) => {
       tension: 60,
       useNativeDriver: true,
     }).start();
-  }, []);
+  }, [anim]);
 
   return (
     <Animated.View
@@ -142,7 +142,7 @@ const TypingIndicator = () => {
     );
     loops.forEach((l) => l.start());
     return () => loops.forEach((l) => l.stop());
-  }, []);
+  }, [dots, enter]);
 
   return (
     <Animated.View
@@ -246,6 +246,7 @@ const LiveChatScreen = ({ navigation }: any) => {
   const liveDot = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
+    const activeTimers = timers.current;
     Animated.stagger(80, [
       Animated.timing(headerAnim, {
         toValue: 1,
@@ -293,9 +294,9 @@ const LiveChatScreen = ({ navigation }: any) => {
 
     return () => {
       pulse.stop();
-      timers.current.forEach(clearTimeout);
+      activeTimers.forEach(clearTimeout);
     };
-  }, []);
+  }, [bodyAnim, headerAnim, inputAnim, liveDot, quickAnim]);
 
   const scrollToEnd = () => {
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);

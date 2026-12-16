@@ -36,7 +36,7 @@ export function generateInvoiceHtml(bill: InvoiceBillData): string {
     : `+91 ${cleanPhone}`;
 
   const itemRowsHtml = bill.items
-    .map((item, index) => {
+    .map((item, _index) => {
       const lineTotal = item.product.price * item.quantity;
       const hasDiscount = item.product.mrp && item.product.mrp > item.product.price;
       const mrpHtml = hasDiscount

@@ -183,6 +183,11 @@ const OnboardingCard = ({
         });
     };
 
+    const nextRef = useRef(handleNextPress);
+    nextRef.current = handleNextPress;
+    const prevRef = useRef(handlePrevPress);
+    prevRef.current = handlePrevPress;
+
     // PanResponder attached ONLY to the top illustration area so button touches are never delayed
     const panResponder = useMemo(
         () =>
@@ -196,13 +201,13 @@ const OnboardingCard = ({
                 },
                 onPanResponderRelease: (_, gestureState) => {
                     if (gestureState.dx < -50) {
-                        handleNextPress();
+                        nextRef.current();
                     } else if (gestureState.dx > 50 && currentIndex > 0) {
-                        handlePrevPress();
+                        prevRef.current();
                     }
                 },
             }),
-        [currentIndex, slidesData.length]
+        [currentIndex]
     );
 
     return (

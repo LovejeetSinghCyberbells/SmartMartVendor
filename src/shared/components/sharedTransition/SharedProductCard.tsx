@@ -3,7 +3,6 @@ import LocalizedText from '../../i18n/LocalizedText';
 import { View, StyleSheet, Image, Dimensions, ViewStyle } from 'react-native';
 import TouchableOpacity from '../AnimatedTouchableOpacity';
 import Icon from '@react-native-vector-icons/feather';
-import { useSharedTransition } from './SharedTransitionContext';
 
 const { width } = Dimensions.get('window');
 
@@ -30,11 +29,10 @@ export const SharedProductCard: React.FC<SharedProductCardProps> = ({
   item,
   style,
   onPress,
-  onAdd,
+  onAdd: _onAdd,
   onFavorite,
 }) => {
   const cardRef = useRef<any>(null);
-  const { openProduct } = useSharedTransition();
 
   const handleCardPress = () => {
     if (onPress) {
@@ -43,7 +41,7 @@ export const SharedProductCard: React.FC<SharedProductCardProps> = ({
     }
 
     // Measure exact screen coordinates in window
-    cardRef.current?.measureInWindow((x: number, y: number, cardWidth: number, cardHeight: number) => {
+    cardRef.current?.measureInWindow((_x: number, _y: number, _cardWidth: number, _cardHeight: number) => {
      
     });
   };

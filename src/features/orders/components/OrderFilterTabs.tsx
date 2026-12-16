@@ -8,6 +8,8 @@ export const ORDER_FILTERS: FilterTabItem[] = [
   { key: 'READY', label: 'Ready' },
   { key: 'OUT_FOR_DELIVERY', label: 'Out' },
   { key: 'DELIVERED', label: 'Delivered' },
+  { key: 'REJECTED', label: 'Rejected' },
+  { key: 'CANCELLED', label: 'Cancelled' },
 ];
 
 interface Props {

@@ -45,12 +45,18 @@ export interface VendorStoreProfile {
   autoAcceptOrders?: boolean;
   codMaxAmount?: number;
   commissionRate: number;
+  commissionPct?: number;
   openingHours: { day: number; open: string; close: string }[];
   closingBufferMins?: number;
   vacation?: {
     active: boolean;
     until: string | null;
     note: string | null;
+  };
+  vacationMode?: {
+    active: boolean;
+    until?: string | null;
+    note?: string | null;
   };
   status: string;
   rating: number;
@@ -127,7 +133,8 @@ export interface VendorLedgerEntry {
   balanceAfter?: number;
   orderId?: string | null;
   note?: string | null;
-  createdAt: string;
+  createdAt?: string;
+  at?: string;
 }
 
 export interface VendorSalesReportPoint {
@@ -143,6 +150,8 @@ export interface VendorTopProductRow {
   name: string;
   sku?: string;
   qtySold: number;
+  unitsSold?: number;
+  orders?: number;
   revenue: number;
 }
 
@@ -217,11 +226,13 @@ export interface VendorStaffRolePreset {
 }
 
 export interface VendorIdentity {
+  id?: string;
   userId: string;
   role: string;
   vendorId: string;
   staffRole?: string | null;
   permissions: string[];
+  permissionMatrix?: Record<string, boolean>;
 }
 
 async function withApiLog<T>(label: string, request: Promise<T>): Promise<T> {
@@ -559,7 +570,16 @@ export const vendorApi = {
     productId: string,
     contentType: string,
     sizeBytes: number,
-  ): Promise<{ uploadUrl: string; publicUrl: string; expiresInSeconds: number }> {
+  ): Promise<{
+    uploadUrl: string;
+    publicUrl: string;
+    expiresInSeconds: number;
+    expiresAt?: string;
+    method?: string;
+    headers?: Record<string, string>;
+    key?: string;
+    maxBytes?: number;
+  }> {
     return withApiLog(
       `POST /vendor/products/${productId}/images`,
       apiClient.post(`/vendor/products/${encodeURIComponent(productId)}/images`, {
@@ -632,10 +652,10 @@ export const vendorApi = {
     adjustments: { productId: string; delta: number; reason?: VendorInventoryReason }[];
     reason?: VendorInventoryReason;
     note?: string;
-  }): Promise<{ updated: number }> {
+  }): Promise<{ adjusted?: number; updated: number; items?: unknown[] }> {
     return withApiLog(
       'POST /vendor/inventory/bulk',
-      apiClient.post<{ updated: number }>('/vendor/inventory/bulk', payload),
+      apiClient.post<{ adjusted?: number; updated: number; items?: unknown[] }>('/vendor/inventory/bulk', payload),
     );
   },
 
@@ -679,7 +699,7 @@ export const vendorApi = {
     );
   },
 
-  getSalesReport(params?: {
+  async getSalesReport(params?: {
     from?: string;
     to?: string;
     groupBy?: 'day' | 'week' | 'month';
@@ -690,10 +710,14 @@ export const vendorApi = {
     if (params?.groupBy) query.set('groupBy', params.groupBy);
     const qs = query.toString();
     const path = `/vendor/reports/sales${qs ? `?${qs}` : ''}`;
-    return withApiLog(`GET ${path}`, apiClient.get<VendorSalesReportPoint[]>(path));
+    const res = await withApiLog(
+      `GET ${path}`,
+      apiClient.get<VendorSalesReportPoint[] | { buckets?: VendorSalesReportPoint[] }>(path),
+    );
+    return Array.isArray(res) ? res : (res?.buckets ?? []);
   },
 
-  getTopProducts(params?: {
+  async getTopProducts(params?: {
     from?: string;
     to?: string;
     limit?: number;
@@ -704,23 +728,46 @@ export const vendorApi = {
     if (params?.limit) query.set('limit', String(params.limit));
     const qs = query.toString();
     const path = `/vendor/reports/top-products${qs ? `?${qs}` : ''}`;
-    return withApiLog(`GET ${path}`, apiClient.get<VendorTopProductRow[]>(path));
+    const res = await withApiLog(
+      `GET ${path}`,
+      apiClient.get<VendorTopProductRow[] | { products?: VendorTopProductRow[] }>(path),
+    );
+    const list = Array.isArray(res) ? res : (res?.products ?? []);
+    return list.map((item) => ({
+      ...item,
+      qtySold: item.qtySold ?? item.unitsSold ?? 0,
+    }));
   },
 
   // ── Staff ────────────────────────────────────────────────────────────────
-  getMyVendorIdentity(): Promise<VendorIdentity> {
-    return withApiLog('GET /vendor/me', apiClient.get<VendorIdentity>('/vendor/me'));
+  async getMyVendorIdentity(): Promise<VendorIdentity> {
+    const res = await withApiLog('GET /vendor/me', apiClient.get<VendorIdentity>('/vendor/me'));
+    return {
+      ...res,
+      userId: res.userId || res.id || '',
+    };
   },
 
-  listStaff(): Promise<VendorStaffMember[]> {
-    return withApiLog('GET /vendor/staff', apiClient.get<VendorStaffMember[]>('/vendor/staff'));
-  },
-
-  getStaffRoles(): Promise<VendorStaffRolePreset[]> {
-    return withApiLog(
-      'GET /vendor/staff/roles',
-      apiClient.get<VendorStaffRolePreset[]>('/vendor/staff/roles'),
+  async listStaff(): Promise<VendorStaffMember[]> {
+    const res = await withApiLog(
+      'GET /vendor/staff',
+      apiClient.get<VendorStaffMember[] | PaginatedResponse<VendorStaffMember>>('/vendor/staff'),
     );
+    return Array.isArray(res) ? res : (res?.data ?? []);
+  },
+
+  async getStaffRoles(): Promise<VendorStaffRolePreset[]> {
+    const res = await withApiLog(
+      'GET /vendor/staff/roles',
+      apiClient.get<
+        VendorStaffRolePreset[] | { presets?: Record<string, string[]> }
+      >('/vendor/staff/roles'),
+    );
+    if (Array.isArray(res)) return res;
+    if (res?.presets && typeof res.presets === 'object') {
+      return Object.entries(res.presets).map(([role, permissions]) => ({ role, permissions }));
+    }
+    return [];
   },
 
   getStaffMember(staffId: string): Promise<VendorStaffMember> {
@@ -749,18 +796,23 @@ export const vendorApi = {
     staffId: string,
     payload: Partial<{
       name: string;
-      phone: string;
       email: string | null;
       staffRole: string;
       permissions: string[];
       shiftLabel: string | null;
     }>,
   ): Promise<VendorStaffMember> {
+    const cleanBody: Record<string, unknown> = {};
+    if (payload.name !== undefined) cleanBody.name = payload.name;
+    if (payload.email !== undefined) cleanBody.email = payload.email;
+    if (payload.staffRole !== undefined) cleanBody.staffRole = payload.staffRole;
+    if (payload.permissions !== undefined) cleanBody.permissions = payload.permissions;
+    if (payload.shiftLabel !== undefined) cleanBody.shiftLabel = payload.shiftLabel;
     return withApiLog(
       `PATCH /vendor/staff/${staffId}`,
       apiClient.patch<VendorStaffMember>(
         `/vendor/staff/${encodeURIComponent(staffId)}`,
-        payload,
+        cleanBody,
       ),
     );
   },

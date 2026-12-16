@@ -22,6 +22,7 @@ export interface VendorDashboardResponse {
   inFlightCount: number;
   lowStockCount: number;
   outOfStockCount: number;
+  sparkline?: Array<{ date: string; orders: number; gross: number; net: number } | number>;
 }
 
 export interface VendorStoreStatusResponse {
@@ -43,6 +44,8 @@ export interface VendorOrderRow {
   pricing?: {
     grandTotal: number;
   };
+  payment?: { method?: string; status?: string };
+  paymentMethod?: string;
   customer?: { id: string | null; name: string | null; phone: string | null };
   placedAt?: string | null;
   createdAt?: string | null;

@@ -144,4 +144,62 @@ describe('vendorApi', () => {
     expect(staff.staffRole).toBe('BILLER');
     expect(fetchMock).toHaveBeenCalledTimes(7);
   });
+
+  it('unwraps paginated staff, presets roles, reports, and strips phone on updateStaff', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          data: [{ id: 'st1', name: 'Priya', phone: '9876543210', staffRole: 'BILLER', permissions: [], status: 'active' }],
+          meta: { page: 1, limit: 20, total: 1, pages: 1 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          permissions: ['products.view', 'billing.view'],
+          presets: { BILLER: ['billing.view', 'billing.create'] },
+          grantable: ['billing.view'],
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          range: { from: '2026-12-01', to: '2026-12-16' },
+          groupBy: 'day',
+          buckets: [{ period: '2026-12-16', orders: 4, gross: 50000, commission: 5000, net: 45000 }],
+          totals: { orders: 4 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          range: { from: '2026-12-01', to: '2026-12-16' },
+          products: [{ productId: 'p1', name: 'Milk', unitsSold: 12, revenue: 64800 }],
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { id: 'st1', name: 'Priya Updated', staffRole: 'MANAGER', permissions: [], status: 'active' }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const staffList = await vendorApi.listStaff();
+    expect(staffList).toHaveLength(1);
+    expect(staffList[0].id).toBe('st1');
+
+    const roles = await vendorApi.getStaffRoles();
+    expect(roles[0]).toEqual({ role: 'BILLER', permissions: ['billing.view', 'billing.create'] });
+
+    const sales = await vendorApi.getSalesReport({ groupBy: 'day' });
+    expect(sales[0].net).toBe(45000);
+
+    const topProducts = await vendorApi.getTopProducts({ limit: 5 });
+    expect(topProducts[0].qtySold).toBe(12);
+
+    await vendorApi.updateStaff('st1', {
+      name: 'Priya Updated',
+      staffRole: 'MANAGER',
+      ...({ phone: '9999999999' } as any),
+    });
+    const sentBody = JSON.parse(fetchMock.mock.calls[4][1].body as string);
+    expect(sentBody).not.toHaveProperty('phone');
+    expect(sentBody).toEqual({ name: 'Priya Updated', staffRole: 'MANAGER' });
+  });
 });

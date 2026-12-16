@@ -9,7 +9,6 @@ import {
   Modal,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from '@react-native-vector-icons/feather';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
@@ -60,10 +59,6 @@ export interface DaySchedule {
   breakStart?: string;
   breakEnd?: string;
 }
-
-const STORAGE_KEY_SCHEDULE = '@smartmart_working_hours_schedule';
-const STORAGE_KEY_BUFFER = '@smartmart_working_hours_buffer';
-const STORAGE_KEY_VACATION = '@smartmart_working_hours_vacation';
 
 const INITIAL_SCHEDULE: DaySchedule[] = [
   { id: 'mon', day: 'Monday', isOpen: true, openTime: '08:00 AM', closeTime: '10:00 PM', hasBreak: false },
@@ -173,56 +168,44 @@ export const WorkingHoursScreen = ({ navigation }: any) => {
   // Pulse animation for live status badge
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
-  // Load persisted working hours on mount
+  // Load working hours directly from store profile API
   useEffect(() => {
-    const loadPersistedSettings = async () => {
+    let active = true;
+    const loadStoreSchedule = async () => {
       try {
-        const storedSchedule = await AsyncStorage.getItem(STORAGE_KEY_SCHEDULE);
-        if (storedSchedule) {
-          const parsed = JSON.parse(storedSchedule);
-          if (Array.isArray(parsed) && parsed.length === 7) {
-            setSchedule(parsed);
-          }
-        }
-        const storedBuffer = await AsyncStorage.getItem(STORAGE_KEY_BUFFER);
-        if (storedBuffer !== null) {
-          setBufferTime(Number(storedBuffer));
-        }
-        const storedVacation = await AsyncStorage.getItem(STORAGE_KEY_VACATION);
-        if (storedVacation !== null) {
-          setVacationMode(storedVacation === 'true');
-        }
         if (isAuthenticated) {
           const profile = await vendorApi.getStoreProfile().catch(() => null);
-          if (profile) {
-            if (Array.isArray(profile.openingHours) && profile.openingHours.length > 0) {
-              const byDay = new Map(profile.openingHours.map((h) => [h.day, h]));
-              setSchedule((prev) =>
-                prev.map((item) => {
-                  const apiHour = byDay.get(DAY_INDEX_MAP[item.id]);
-                  if (!apiHour) return { ...item, isOpen: false };
-                  return {
-                    ...item,
-                    isOpen: true,
-                    openTime: from24HourHHMM(apiHour.open),
-                    closeTime: from24HourHHMM(apiHour.close),
-                  };
-                }),
-              );
-            }
-            if (typeof profile.closingBufferMins === 'number') {
-              setBufferTime(profile.closingBufferMins);
-            }
-            if (profile.vacation) {
-              setVacationMode(Boolean(profile.vacation.active));
-            }
+          if (!active || !profile) return;
+          if (Array.isArray(profile.openingHours) && profile.openingHours.length > 0) {
+            const byDay = new Map(profile.openingHours.map((h) => [h.day, h]));
+            setSchedule((prev) =>
+              prev.map((item) => {
+                const apiHour = byDay.get(DAY_INDEX_MAP[item.id]);
+                if (!apiHour) return { ...item, isOpen: false };
+                return {
+                  ...item,
+                  isOpen: true,
+                  openTime: from24HourHHMM(apiHour.open),
+                  closeTime: from24HourHHMM(apiHour.close),
+                };
+              }),
+            );
+          }
+          if (typeof profile.closingBufferMins === 'number') {
+            setBufferTime(profile.closingBufferMins);
+          }
+          if (profile.vacation) {
+            setVacationMode(Boolean(profile.vacation.active));
           }
         }
-      } catch (err) {
+      } catch {
         // Fallback to initial values
       }
     };
-    loadPersistedSettings();
+    loadStoreSchedule();
+    return () => {
+      active = false;
+    };
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -471,12 +454,9 @@ export const WorkingHoursScreen = ({ navigation }: any) => {
     setTimeout(() => setShowAppliedToast(false), 2400);
   };
 
-  // Persist all working hours to AsyncStorage + backend API
+  // Persist working hours directly to backend API
   const handleSaveWorkingHours = async () => {
     try {
-      await AsyncStorage.setItem(STORAGE_KEY_SCHEDULE, JSON.stringify(schedule));
-      await AsyncStorage.setItem(STORAGE_KEY_BUFFER, String(bufferTime));
-      await AsyncStorage.setItem(STORAGE_KEY_VACATION, String(vacationMode));
       if (isAuthenticated) {
         const hours = schedule
           .filter((item) => item.isOpen)
@@ -489,7 +469,7 @@ export const WorkingHoursScreen = ({ navigation }: any) => {
         await vendorApi.updateStoreVacation({ active: vacationMode });
       }
       setShowSuccessDialog(true);
-    } catch (err) {
+    } catch {
       setShowSuccessDialog(true);
     }
   };

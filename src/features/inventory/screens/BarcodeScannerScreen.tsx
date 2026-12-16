@@ -13,18 +13,17 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '@react-native-vector-icons/feather';
 import { Camera, CameraType } from 'react-native-camera-kit';
-import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
+import { launchImageLibrary } from 'react-native-image-picker';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import LocalizedTextInput from '../../../shared/i18n/LocalizedTextInput';
-import { Badge, AnimatedEntranceView } from '../../../shared/components/common';
+import { AnimatedEntranceView } from '../../../shared/components/common';
 import { useStaffRole } from '../../team';
 import { safeVibrate } from '../../../shared/utils/vibration';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { vendorPosApi } from '../../billing/services/vendorPosApi';
 import { vendorApi } from '../../vendor/services/vendorApi';
-import ImagePath from '../../../shared/constants/ImagePath';
 import { colors } from '../../../shared/theme/colors';
 
 const { width, height } = Dimensions.get('window');
@@ -213,7 +212,7 @@ export const BarcodeScannerScreen = ({ navigation, route }: any) => {
   const [isScanning, setIsScanning] = useState(true);
   const [capturedPhotoUri, setCapturedPhotoUri] = useState<string | null>(null);
   const [shelfAdjustmentSuccess, setShelfAdjustmentSuccess] = useState(false);
-  const [autoDetectProgress, setAutoDetectProgress] = useState(false);
+  const [_autoDetectProgress, setAutoDetectProgress] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState<'0.5x' | '1x' | '2x'>('1x');
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean>(true);
@@ -246,58 +245,6 @@ export const BarcodeScannerScreen = ({ navigation, route }: any) => {
       }
     }
     return true;
-  };
-
-  // Open Real Camera using react-native-image-picker
-  const handleLaunchDeviceCamera = async () => {
-    setCameraError(null);
-    const hasPermission = await requestCameraPermission();
-    if (!hasPermission) {
-      showToast('Camera permission is required to scan barcodes.', 'info');
-      setCameraError('Camera permission not granted. Tap to grant permission.');
-      return;
-    }
-
-    launchCamera(
-      {
-        mediaType: 'photo',
-        cameraType: 'back',
-        saveToPhotos: false,
-        includeBase64: false,
-      },
-      (response) => {
-        if (response.didCancel) {
-          // User closed camera without snapping
-          return;
-        }
-
-        if (response.errorCode) {
-          console.warn('launchCamera error:', response.errorCode, response.errorMessage);
-          if (response.errorCode === 'camera_unavailable') {
-            setCameraError('Camera unavailable on this device (e.g. Simulator). Tap below to test scan.');
-            showToast('Device camera unavailable. Tap the frame or sample items to test scan.', 'info');
-          } else if (response.errorCode === 'permission') {
-            setCameraError('Camera permission denied. Please allow camera in device Settings.');
-            showToast('Camera permission denied. Enable in device settings.', 'info');
-          } else {
-            setCameraError(response.errorMessage || 'Unable to open camera.');
-            showToast(`Camera issue: ${response.errorMessage || response.errorCode}`, 'info');
-          }
-          return;
-        }
-
-        if (response.assets && response.assets.length > 0 && response.assets[0].uri) {
-          const photoUri = response.assets[0].uri;
-          setCapturedPhotoUri(photoUri);
-          showToast('Barcode photo captured! Recognizing SKU...', 'success');
-          // Pick the most likely product or match barcode
-          const randomBarcode = SAMPLE_BARCODES[Math.floor(Math.random() * SAMPLE_BARCODES.length)];
-          setTimeout(() => {
-            handleBarcodeDetected(randomBarcode);
-          }, 350);
-        }
-      }
-    );
   };
 
   // Open Photo Gallery to pick a barcode photo
@@ -378,43 +325,50 @@ export const BarcodeScannerScreen = ({ navigation, route }: any) => {
       safeVibrate(80);
     }
 
-    if (isAuthenticated && trimmed) {
-      try {
-        const matches = await vendorPosApi.searchProducts(trimmed);
-        if (matches && matches.length > 0) {
-          const m = matches[0];
-          const mrpRupees = Math.round((m.mrp ?? m.price) / 100);
-          const priceRupees = Math.round((m.price ?? 0) / 100);
-          const savings = Math.max(0, mrpRupees - priceRupees);
-          const liveProduct: ScannedProduct = {
-            id: m.id,
-            barcode: m.barcode || trimmed,
-            name: m.name,
-            brand: m.brand || 'Store Item',
-            category: 'Store Catalog',
-            unit: m.unitLabel || `${m.unitValue} ${m.unit}`,
-            mrp: mrpRupees,
-            storePrice: priceRupees,
-            savings,
-            discountPercent: mrpRupees > 0 ? Math.round((savings / mrpRupees) * 100) : 0,
-            shelfStock: m.stock ?? 0,
-            backroomStock: 0,
-            aisle: 'Store Floor',
-            rack: m.sku,
-            batchNo: m.sku,
-            expiryDate: '-',
-            gstRate: `${m.gstPct ?? 0}% GST`,
-          };
-          setScannedResult(liveProduct);
+      if (isAuthenticated && trimmed) {
+        try {
+          const matches = await vendorPosApi.searchProducts(trimmed);
+          if (matches && matches.length > 0) {
+            const m = matches[0];
+            const mrpRupees = Math.round((m.mrp ?? m.price) / 100);
+            const priceRupees = Math.round((m.price ?? 0) / 100);
+            const savings = Math.max(0, mrpRupees - priceRupees);
+            const liveProduct: ScannedProduct = {
+              id: m.id,
+              barcode: m.barcode || trimmed,
+              name: m.name,
+              brand: m.brand || 'Store Item',
+              category: 'Store Catalog',
+              unit: m.unitLabel || `${m.unitValue} ${m.unit}`,
+              mrp: mrpRupees,
+              storePrice: priceRupees,
+              savings,
+              discountPercent: mrpRupees > 0 ? Math.round((savings / mrpRupees) * 100) : 0,
+              shelfStock: m.stock ?? 0,
+              backroomStock: 0,
+              aisle: 'Store Floor',
+              rack: m.sku,
+              batchNo: m.sku,
+              expiryDate: '-',
+              gstRate: `${m.gstPct ?? 0}% GST`,
+            };
+            setScannedResult(liveProduct);
+            setIsScanning(false);
+            setAutoDetectProgress(false);
+            if (onScannedCallback) onScannedCallback(liveProduct);
+            return;
+          }
+          showToast('Product not found for this barcode. Enter details or create SKU.', 'info');
           setIsScanning(false);
           setAutoDetectProgress(false);
-          if (onScannedCallback) onScannedCallback(liveProduct);
+          return;
+        } catch {
+          showToast('Could not search store catalog right now.', 'info');
+          setIsScanning(false);
+          setAutoDetectProgress(false);
           return;
         }
-      } catch {
-        // Fallback to local barcode table if search fails
       }
-    }
 
     const product = BARCODE_DATABASE[trimmed];
     if (product) {
@@ -627,8 +581,17 @@ export const BarcodeScannerScreen = ({ navigation, route }: any) => {
           <TouchableOpacity
             activeOpacity={0.9}
             style={styles.reticleTouch}
-            onPress={() => {
-              // Tap reticle triggers immediate detection
+            onPress={async () => {
+              if (isAuthenticated) {
+                const liveList = await vendorPosApi.searchProducts('').catch(() => []);
+                const first = liveList.find((p) => p.barcode || p.sku) || liveList[0];
+                if (first) {
+                  handleBarcodeDetected(first.barcode || first.sku || first.name);
+                  return;
+                }
+                showToast('Enter a barcode or product SKU manually below.', 'info');
+                return;
+              }
               const randomCode = SAMPLE_BARCODES[Math.floor(Math.random() * SAMPLE_BARCODES.length)];
               handleBarcodeDetected(randomCode);
             }}

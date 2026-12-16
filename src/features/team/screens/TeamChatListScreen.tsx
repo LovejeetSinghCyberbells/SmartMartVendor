@@ -20,7 +20,6 @@ import {
 } from '../../../shared/components/common';
 import { useStaffChat, ChatConversation } from '../context/StaffChatContext';
 import { useStaffRole } from '../context/StaffRoleContext';
-import { colors } from '../../../shared/theme/colors';
 
 const TeamChatListScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();

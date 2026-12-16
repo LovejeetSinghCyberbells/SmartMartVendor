@@ -6,19 +6,17 @@ import {
   StatusBar,
   Linking,
   TextInput,
-  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '@react-native-vector-icons/feather';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
-import { ScreenHeader, AnimatedEntranceView, Badge, SummaryRow, Divider, Avatar } from '../../../shared/components/common';
+import { ScreenHeader, AnimatedEntranceView, Badge, SummaryRow, Avatar } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { useFloorPager, useStaffChat } from '../../team';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { vendorApi, VendorStoreProfile } from '../../vendor/services/vendorApi';
 import { vendorFloorApi } from '../services/vendorFloorApi';
-import { colors } from '../../../shared/theme/colors';
 
 const StoreVendorContactScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();

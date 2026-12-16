@@ -21,10 +21,6 @@ import {
   ROLE_PERMISSIONS,
   EmployeePermissions,
   createPermissions,
-  CrudProductsPermissions,
-  CrudBillingPermissions,
-  CrudOrdersPermissions,
-  CrudStaffPermissions,
 } from '../context/StaffRoleContext';
 import { colors } from '../../../shared/theme/colors';
 
@@ -81,7 +77,7 @@ const AddEmployeeScreen = ({ navigation }: any) => {
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('SmartMart@2026');
+  const [password] = useState('SmartMart@2026');
   const [role, setRole] = useState<EmployeeRole>('BILLER');
   const [customRoleTitle, setCustomRoleTitle] = useState('');
   const [permissions, setPermissions] = useState<EmployeePermissions>(

@@ -130,7 +130,7 @@ export const useVendorEntranceAnimation = (
     } else {
       setIsHeaderLanded(false);
     }
-  }, [isLoading, topInset]);
+  }, [feedSections, headerOpacity, headerSlideY, initialHeaderY, isLoading, statCards, topInset]);
 
   return {
     headerStyle: {
@@ -298,7 +298,7 @@ export const useEmployeeEntranceAnimation = (
     } else {
       setIsHeaderLanded(false);
     }
-  }, [isLoading, topInset]);
+  }, [feedSections, headerOpacity, headerSlideY, initialHeaderY, isLoading, statCards, topInset]);
 
   return {
     headerStyle: {

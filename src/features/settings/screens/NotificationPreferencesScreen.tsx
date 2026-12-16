@@ -6,7 +6,6 @@ import {
   StatusBar,
   Animated,
   Switch,
-  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '@react-native-vector-icons/feather';
@@ -46,7 +45,6 @@ export const NotificationPreferencesScreen = ({ navigation }: any) => {
   const [cancelAlert, setCancelAlert] = useState(true);
   const [lowStockAlert, setLowStockAlert] = useState(true);
   const [payoutAlert, setPayoutAlert] = useState(true);
-  const [quietHours, setQuietHours] = useState(false);
   const [showSuccessDialog, setShowSuccessDialog] = useState(false);
 
   // Audio wave animations

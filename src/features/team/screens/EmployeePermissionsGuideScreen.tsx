@@ -17,7 +17,6 @@ import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { vendorFloorApi } from '../services/vendorFloorApi';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { getApiErrorMessage } from '../../../shared/api/apiClient';
-import { colors } from '../../../shared/theme/colors';
 
 const MODULE_PERMISSION_MAP: Record<string, string[]> = {
   'Void / Refund Bills': ['billing.void'],

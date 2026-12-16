@@ -1,7 +1,6 @@
 import React, { ReactNode, useRef } from 'react';
 import { StyleSheet, View, ViewStyle } from 'react-native';
 import TouchableOpacity from '../AnimatedTouchableOpacity';
-import { useSharedTransition } from './SharedTransitionContext';
 
 interface ProductDetailPressableProps {
   item: {
@@ -29,10 +28,9 @@ const ProductDetailPressable = ({
   accessibilityLabel,
 }: ProductDetailPressableProps) => {
   const cardRef = useRef<React.ElementRef<typeof View>>(null);
-  const { openProduct } = useSharedTransition();
 
   const handlePress = () => {
-    cardRef.current?.measureInWindow((x, y, width, height) => {
+    cardRef.current?.measureInWindow((_x, _y, _width, _height) => {
       const openSelectedProduct = () => {
         
       };

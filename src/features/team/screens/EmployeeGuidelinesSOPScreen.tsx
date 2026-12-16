@@ -9,11 +9,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '@react-native-vector-icons/feather';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
-import { ScreenHeader, AnimatedEntranceView, Badge, InfoBanner } from '../../../shared/components/common';
+import { ScreenHeader, AnimatedEntranceView, InfoBanner } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { vendorFloorApi } from '../services/vendorFloorApi';
-import { colors } from '../../../shared/theme/colors';
 
 interface SOPCategory {
   id: string;

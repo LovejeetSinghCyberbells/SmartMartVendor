@@ -18,8 +18,16 @@ import EmptyOrders from '../components/EmptyOrders';
 import { useAuth } from '../../auth/context/AuthContext';
 import { formatPaiseToRupees } from '../../home/services/vendorHomeApi';
 import { vendorApi } from '../../vendor/services/vendorApi';
+import { vendorRealtimeSocket } from '../../../shared/services/realtimeSocket';
 
-type UiOrderStatus = 'NEW' | 'PACKING' | 'READY' | 'OUT_FOR_DELIVERY' | 'DELIVERED';
+type UiOrderStatus =
+  | 'NEW'
+  | 'PACKING'
+  | 'READY'
+  | 'OUT_FOR_DELIVERY'
+  | 'DELIVERED'
+  | 'REJECTED'
+  | 'CANCELLED';
 
 function mapVendorOrderStatus(raw: string): UiOrderStatus {
   const s = raw.toLowerCase();
@@ -27,6 +35,8 @@ function mapVendorOrderStatus(raw: string): UiOrderStatus {
   if (s === 'accepted' || s === 'packing') return 'PACKING';
   if (s === 'ready_for_pickup' || s === 'assigned') return 'READY';
   if (s === 'picked_up' || s === 'out_for_delivery') return 'OUT_FOR_DELIVERY';
+  if (s === 'rejected') return 'REJECTED';
+  if (s === 'cancelled') return 'CANCELLED';
   return 'DELIVERED';
 }
 
@@ -57,16 +67,19 @@ const VendorOrdersScreen = ({ navigation }: any) => {
     }
     try {
       const res = await vendorApi.listOrders({ limit: 50 });
-      const mapped = (res.data || []).map((row) => ({
-        id: row.id,
-        orderId: `#${row.orderNo || row.orderNumber || row.id}`,
-        customerName: row.customer?.name || 'Customer',
-        itemsCount: row.itemCount ?? 0,
-        amount: formatPaiseToRupees(row.grandTotal ?? row.pricing?.grandTotal ?? 0),
-        time: row.placedAt ? new Date(row.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
-        status: mapVendorOrderStatus(row.status),
-        paymentMethod: 'ONLINE' as const,
-      }));
+      const mapped = (res.data || []).map((row) => {
+        const rawMethod = (row.payment?.method || row.paymentMethod || 'online').toUpperCase();
+        return {
+          id: row.id,
+          orderId: `#${row.orderNo || row.orderNumber || row.id}`,
+          customerName: row.customer?.name || 'Customer',
+          itemsCount: row.itemCount ?? 0,
+          amount: formatPaiseToRupees(row.grandTotal ?? row.pricing?.grandTotal ?? 0),
+          time: row.placedAt ? new Date(row.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
+          status: mapVendorOrderStatus(row.status),
+          paymentMethod: (rawMethod === 'COD' ? 'COD' : 'ONLINE') as 'ONLINE' | 'COD',
+        };
+      });
       setOrders(mapped);
     } catch {
       // Keep current list on error
@@ -76,8 +89,14 @@ const VendorOrdersScreen = ({ navigation }: any) => {
   useEffect(() => {
     loadOrders();
     const unsub = navigation?.addListener?.('focus', loadOrders);
+    const unsubCreated = vendorRealtimeSocket.on('order.created', loadOrders);
+    const unsubAccepted = vendorRealtimeSocket.on('order.accepted', loadOrders);
+    const unsubChanged = vendorRealtimeSocket.on('order.status_changed', loadOrders);
     return () => {
       if (typeof unsub === 'function') unsub();
+      unsubCreated();
+      unsubAccepted();
+      unsubChanged();
     };
   }, [loadOrders, navigation]);
 

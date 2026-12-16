@@ -1,6 +1,5 @@
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LocalizationProvider } from '../../../shared/i18n/LocalizationProvider';
 import {
   WorkingHoursScreen,
@@ -73,7 +72,7 @@ describe('WorkingHoursScreen & Time Helpers', () => {
   });
 
   describe('WorkingHoursScreen Component Lifecycle', () => {
-    it('renders correctly and loads stored settings on mount', async () => {
+    it('renders correctly without requiring AsyncStorage working-hours cache', async () => {
       const mockNavigation = { goBack: jest.fn() };
       let renderer: ReactTestRenderer.ReactTestRenderer;
 
@@ -85,9 +84,6 @@ describe('WorkingHoursScreen & Time Helpers', () => {
         );
       });
 
-      expect(AsyncStorage.getItem).toHaveBeenCalledWith('@smartmart_working_hours_schedule');
-      expect(AsyncStorage.getItem).toHaveBeenCalledWith('@smartmart_working_hours_buffer');
-      expect(AsyncStorage.getItem).toHaveBeenCalledWith('@smartmart_working_hours_vacation');
       expect(renderer!.root).toBeTruthy();
     });
   });

@@ -151,6 +151,22 @@ const LoginScreen = () => {
         );
       }
     } catch (error) {
+      if (error instanceof ApiError) {
+        if (error.code === 'ACCOUNT_PENDING' || error.code === 'STORE_NOT_ACTIVE') {
+          showDialog(
+            'Approval pending',
+            'Your store account is still under admin review. You can sign in once approved.',
+          );
+          return;
+        }
+        if (error.code === 'ACCOUNT_SUSPENDED') {
+          showDialog(
+            'Account suspended',
+            'Your account has been suspended. Please contact SmartMartKart support.',
+          );
+          return;
+        }
+      }
       const message =
         error instanceof ApiError
           ? error.message
@@ -288,6 +304,13 @@ const LoginScreen = () => {
                 onIconPress={() => setShowPassword((prev) => !prev)}
                 labelLeftOffset={44}
               />
+
+              <TouchableOpacity
+                onPress={() => navigation.navigate('ForgotPasswordScreen')}
+                style={styles.forgotPasswordWrap}
+              >
+                <LocalizedText style={styles.forgotPasswordText}>Forgot password?</LocalizedText>
+              </TouchableOpacity>
 
               <CustomButton
                 title="Sign In"
@@ -467,6 +490,16 @@ const styles = StyleSheet.create({
   },
   fieldIcon: {
     marginRight: 10,
+  },
+  forgotPasswordWrap: {
+    alignSelf: 'flex-end',
+    marginTop: 2,
+    marginBottom: 8,
+  },
+  forgotPasswordText: {
+    fontSize: 12,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#258B3E',
   },
   loginButton: {
     marginTop: 8,

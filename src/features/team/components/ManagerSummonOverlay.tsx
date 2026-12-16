@@ -12,7 +12,6 @@ import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacit
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import { useFloorPager } from '../context/FloorPagerContext';
 import { useStaffRole } from '../context/StaffRoleContext';
-import { colors } from '../../../shared/theme/colors';
 
 const { width } = Dimensions.get('window');
 
@@ -39,9 +38,16 @@ const ManagerSummonOverlay: React.FC = () => {
   // Outgoing pulsing dot animation
   const callPulseAnim = useRef(new Animated.Value(1)).current;
 
+  const isIncomingRinging =
+    activeIncomingAlert?.status === 'RINGING';
+  const isNotificationVisible =
+    activeIncomingNotification?.status === 'NOTIFIED';
+  const isOutgoingRinging =
+    activeOutgoingCall?.status === 'RINGING';
+
   // Incoming Urgent Ring animations
   useEffect(() => {
-    if (activeIncomingAlert && activeIncomingAlert.status === 'RINGING') {
+    if (isIncomingRinging) {
       const pulseLoop = Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, {
@@ -86,11 +92,11 @@ const ManagerSummonOverlay: React.FC = () => {
         shakeLoop.stop();
       };
     }
-  }, [activeIncomingAlert?.id, activeIncomingAlert?.status]);
+  }, [isIncomingRinging, pulseAnim, rippleAnim, shakeAnim]);
 
   // Heads-Up Notification slide-in animation
   useEffect(() => {
-    if (activeIncomingNotification && activeIncomingNotification.status === 'NOTIFIED') {
+    if (isNotificationVisible) {
       Animated.spring(slideAnim, {
         toValue: 0,
         tension: 40,
@@ -104,11 +110,11 @@ const ManagerSummonOverlay: React.FC = () => {
         useNativeDriver: true,
       }).start();
     }
-  }, [activeIncomingNotification?.id, activeIncomingNotification?.status]);
+  }, [isNotificationVisible, slideAnim]);
 
   // Outgoing Call pulsing animation
   useEffect(() => {
-    if (activeOutgoingCall && activeOutgoingCall.status === 'RINGING') {
+    if (isOutgoingRinging) {
       const callPulseLoop = Animated.loop(
         Animated.sequence([
           Animated.timing(callPulseAnim, { toValue: 1.25, duration: 400, useNativeDriver: true }),
@@ -118,7 +124,7 @@ const ManagerSummonOverlay: React.FC = () => {
       callPulseLoop.start();
       return () => callPulseLoop.stop();
     }
-  }, [activeOutgoingCall?.id]);
+  }, [callPulseAnim, isOutgoingRinging]);
 
   const rippleScale = rippleAnim.interpolate({
     inputRange: [0, 1],

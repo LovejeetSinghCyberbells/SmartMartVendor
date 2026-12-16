@@ -1,12 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   StyleSheet,
   ScrollView,
   StatusBar,
-  Animated,
-  Easing,
-  Platform,
   Text as NativeText,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,7 +19,7 @@ import { colors } from '../../../shared/theme/colors';
 import { useLocalization } from '../../../shared/i18n/LocalizationProvider';
 import { DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES } from '../../../shared/i18n/languages';
 
-const APP_VERSION = 'SmartMart Vendor • v1.0.0 (Build 24)';
+const APP_VERSION = 'SmartMartKart Vendor • v1.0.0';
 
 interface MenuItem {
   id: string;
@@ -192,8 +189,8 @@ export const ProfileScreen = ({ navigation }: any) => {
     rating: storeProfile?.rating !== undefined ? String(storeProfile.rating) : '—',
     ordersCompleted: storeProfile?.status ?? '',
     tier:
-      storeProfile?.commissionRate !== undefined
-        ? `${storeProfile.commissionRate}%`
+      storeProfile?.commissionPct !== undefined || storeProfile?.commissionRate !== undefined
+        ? `${storeProfile.commissionPct ?? storeProfile.commissionRate}%`
         : '',
   };
 

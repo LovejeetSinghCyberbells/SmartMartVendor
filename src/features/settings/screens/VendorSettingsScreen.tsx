@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -23,20 +23,91 @@ import LogoutBottomSheet from '../../account/components/LogoutBottomSheet';
 import { DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES } from '../../../shared/i18n/languages';
 import { useLocalization } from '../../../shared/i18n/LocalizationProvider';
 import { useBiometricLock } from '../../auth/biometrics/BiometricLockProvider';
+import { useAuth } from '../../auth/context/AuthContext';
+import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { vendorApi, VendorStoreProfile } from '../../vendor/services/vendorApi';
+import { notificationsApi } from '../../account/services/notificationsApi';
+import { profileApi } from '../../account/services/profileApi';
 import { colors } from '../../../shared/theme/colors';
 
-const APP_VERSION = 'SmartMartKart Vendor • v1.0.0 (Build 24)';
+const APP_VERSION = 'SmartMartKart Vendor • v1.0.0';
 
 export const VendorSettingsScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
   const { language, setLanguage } = useLocalization();
   const { enabled: biometric, setEnabled: setBiometric } = useBiometricLock();
+  const { isAuthenticated, logout } = useAuth();
+  const { showToast, showDialog } = useFeedback();
 
   // Settings state
+  const [storeProfile, setStoreProfile] = useState<VendorStoreProfile | null>(null);
   const [notifications, setNotifications] = useState(true);
   const [orderAlerts, setOrderAlerts] = useState(true);
   const [lowStockAlerts, setLowStockAlerts] = useState(true);
   const [autoAccept, setAutoAccept] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    vendorApi
+      .getStoreProfile()
+      .then((profile) => {
+        if (!active) return;
+        setStoreProfile(profile);
+        if (profile.autoAcceptOrders !== undefined) {
+          setAutoAccept(Boolean(profile.autoAcceptOrders));
+        }
+      })
+      .catch(() => {});
+    notificationsApi
+      .getPreferences()
+      .then((prefs) => {
+        if (!active) return;
+        setNotifications(Boolean(prefs.push));
+        setOrderAlerts(Boolean(prefs.orderUpdates));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const handleToggleAutoAccept = async (val: boolean) => {
+    const prev = autoAccept;
+    setAutoAccept(val);
+    if (!isAuthenticated) return;
+    try {
+      await vendorApi.updateStoreProfile({ autoAcceptOrders: val });
+      showToast(val ? 'Auto-accept orders enabled' : 'Auto-accept orders disabled', 'success');
+    } catch {
+      setAutoAccept(prev);
+      showToast('Could not save auto-accept setting.', 'error');
+    }
+  };
+
+  const handleTogglePush = async (val: boolean) => {
+    const prev = notifications;
+    setNotifications(val);
+    if (!isAuthenticated) return;
+    try {
+      await notificationsApi.updatePreferences({ push: val });
+    } catch {
+      setNotifications(prev);
+      showToast('Could not update push preference.', 'error');
+    }
+  };
+
+  const handleToggleOrderAlerts = async (val: boolean) => {
+    const prev = orderAlerts;
+    setOrderAlerts(val);
+    if (!isAuthenticated) return;
+    try {
+      await notificationsApi.updatePreferences({ orderUpdates: val });
+    } catch {
+      setOrderAlerts(prev);
+      showToast('Could not update order alert preference.', 'error');
+    }
+  };
 
   // Sheets & Dialogs
   const [showLanguage, setShowLanguage] = useState(false);
@@ -51,20 +122,24 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
     setShowLogoutSheet(true);
   };
 
-  const confirmLogout = () => {
+  const confirmLogout = async () => {
     setShowLogoutSheet(false);
-    navigation.reset({
-      index: 0,
-      routes: [{ name: 'LoginScreen' }],
-    });
+    try {
+      await logout();
+    } finally {
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'LoginScreen' }],
+      });
+    }
   };
 
   const confirmDeleteAccount = () => {
     setShowDeleteDialog(false);
-    navigation.reset({
-      index: 0,
-      routes: [{ name: 'LoginScreen' }],
-    });
+    showDialog(
+      'Store Closure Request',
+      'To close a registered store account and settle pending payouts, please contact SmartMartKart merchant support.',
+    );
   };
 
   const SettingItem = ({
@@ -129,7 +204,7 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
                 iconColor="#258B3E"
                 iconBgColor="#EAF5ED"
                 title="Store Profile"
-                subtitle="Green Basket Kirana • Profile 92% complete"
+                subtitle={storeProfile?.storeName || 'Store name, category & branding'}
                 onPress={() => navigation.navigate('StoreProfile')}
               />
               <Divider style={{ marginLeft: 68 }} />
@@ -138,7 +213,11 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
                 iconColor="#0891b2"
                 iconBgColor="#e0f2fe"
                 title="Store Address & Delivery Zone"
-                subtitle="Sector 18 • 5 km active delivery radius"
+                subtitle={
+                  storeProfile?.serviceRadiusKm
+                    ? `${storeProfile.address?.city || 'Store zone'} • ${storeProfile.serviceRadiusKm} km radius`
+                    : 'Delivery address & coverage radius'
+                }
                 onPress={() => navigation.navigate('StoreAddress')}
               />
               <Divider style={{ marginLeft: 68 }} />
@@ -147,7 +226,7 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
                 iconColor="#d97706"
                 iconBgColor="#fef3c7"
                 title="Working Hours"
-                subtitle="Mon - Sun • 08:00 AM - 10:00 PM"
+                subtitle="Weekly timings & vacation schedule"
                 onPress={() => navigation.navigate('WorkingHours')}
               />
             </View>
@@ -168,7 +247,7 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
                 rightElement={
                   <Switch
                     value={autoAccept}
-                    onValueChange={setAutoAccept}
+                    onValueChange={handleToggleAutoAccept}
                     trackColor={{ false: '#e5e7eb', true: colors.primaryMuted }}
                     thumbColor={autoAccept ? colors.primary : '#f3f4f6'}
                   />
@@ -180,7 +259,11 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
                 iconColor="#7c3aed"
                 iconBgColor="#f3e8ff"
                 title="Commission & Payouts"
-                subtitle="12% platform rate • Silver Partner Tier"
+                subtitle={
+                  storeProfile
+                    ? `${storeProfile.commissionPct ?? storeProfile.commissionRate ?? 12}% active platform fee`
+                    : 'View platform rate & payout breakdown'
+                }
                 onPress={() => navigation.navigate('CommissionRate')}
               />
             </View>
@@ -201,7 +284,7 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
                 rightElement={
                   <Switch
                     value={notifications}
-                    onValueChange={setNotifications}
+                    onValueChange={handleTogglePush}
                     trackColor={{ false: '#e5e7eb', true: colors.primaryMuted }}
                     thumbColor={notifications ? colors.primary : '#f3f4f6'}
                   />
@@ -212,12 +295,12 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
                 icon="volume-2"
                 iconColor="#ea580c"
                 iconBgColor="#ffedd5"
-                title="New Order Siren Alerts"
-                subtitle="Loud ringtone for incoming orders"
+                title="Order Update Alerts"
+                subtitle="Sound & push notifications for orders"
                 rightElement={
                   <Switch
                     value={orderAlerts}
-                    onValueChange={setOrderAlerts}
+                    onValueChange={handleToggleOrderAlerts}
                     trackColor={{ false: '#e5e7eb', true: colors.primaryMuted }}
                     thumbColor={orderAlerts ? colors.primary : '#f3f4f6'}
                   />
@@ -391,7 +474,12 @@ export const VendorSettingsScreen = ({ navigation }: any) => {
               scaleTo={0.96}
               onPress={() => {
                 void setLanguage(lang.code)
-                  .then(() => setShowLanguage(false))
+                  .then(() => {
+                    if (isAuthenticated && (lang.code === 'en' || lang.code === 'hi')) {
+                      void profileApi.updateProfile({ language: lang.code }).catch(() => {});
+                    }
+                    setShowLanguage(false);
+                  })
                   .catch((error: unknown) => {
                     console.error('Unable to update the app language.', error);
                   });

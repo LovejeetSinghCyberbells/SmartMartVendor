@@ -24,6 +24,7 @@ import {
   vendorApi,
   VendorDeliveryPartnerRow,
 } from '../../vendor/services/vendorApi';
+import { vendorRealtimeSocket } from '../../../shared/services/realtimeSocket';
 import OrderStatusBadge, { OrderStatus } from '../components/OrderStatusBadge';
 
 function mapApiStatusToUi(raw?: string): OrderStatus {
@@ -57,6 +58,8 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
   const [submitting, setSubmitting] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [etaMinutesInput, setEtaMinutesInput] = useState('25');
+  const [fulfilledMap, setFulfilledMap] = useState<Record<string, number>>({});
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [partners, setPartners] = useState<VendorDeliveryPartnerRow[]>([]);
   const [loadingPartners, setLoadingPartners] = useState(false);
@@ -71,6 +74,20 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
       const res = await vendorApi.getOrderDetail(targetOrderId);
       setDetail(res);
       setStatus(mapApiStatusToUi(res.status));
+      if (Array.isArray((res as any).items)) {
+        const nextMap: Record<string, number> = {};
+        for (const it of (res as any).items) {
+          if (it.productId) {
+            nextMap[it.productId] =
+              typeof it.fulfilled === 'number'
+                ? it.fulfilled
+                : it.fulfilled === false
+                  ? 0
+                  : it.qty ?? 1;
+          }
+        }
+        setFulfilledMap(nextMap);
+      }
     } catch (error) {
       showToast(getApiErrorMessage(error, 'Could not load order details.'), 'error');
     } finally {
@@ -81,7 +98,13 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
 
   useEffect(() => {
     loadOrder();
-  }, [loadOrder]);
+    if (!isAuthenticated || !targetOrderId) return;
+    return vendorRealtimeSocket.on('order.status_changed', (payload: any) => {
+      if (!payload?.orderId || payload.orderId === targetOrderId) {
+        loadOrder();
+      }
+    });
+  }, [loadOrder, isAuthenticated, targetOrderId]);
 
   const handleAccept = async () => {
     if (!targetOrderId || submitting) return;
@@ -92,7 +115,11 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
     }
     setSubmitting(true);
     try {
-      const updated = await vendorApi.acceptOrder(targetOrderId);
+      const parsedEta = Number.parseInt(etaMinutesInput, 10);
+      const updated = await vendorApi.acceptOrder(
+        targetOrderId,
+        Number.isFinite(parsedEta) && parsedEta > 0 ? parsedEta : undefined,
+      );
       setStatus(mapApiStatusToUi(updated.status));
       await loadOrder();
       showToast('Order accepted successfully', 'success');
@@ -129,7 +156,12 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
     }
   };
 
-  const handleTransition = async (nextApiStatus: 'packing' | 'ready_for_pickup', uiStatus: OrderStatus, toast: string) => {
+  const handleTransition = async (
+    nextApiStatus: 'packing' | 'ready_for_pickup' | 'cancelled',
+    uiStatus: OrderStatus,
+    toast: string,
+    reason?: string,
+  ) => {
     if (!targetOrderId || submitting) return;
     if (!isAuthenticated) {
       setStatus(uiStatus);
@@ -137,12 +169,32 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
     }
     setSubmitting(true);
     try {
-      const updated = await vendorApi.updateOrderStatus(targetOrderId, nextApiStatus);
+      const updated = await vendorApi.updateOrderStatus(targetOrderId, nextApiStatus, reason);
       setStatus(mapApiStatusToUi(updated.status));
       await loadOrder();
       showToast(toast, 'success');
     } catch (error) {
       showToast(getApiErrorMessage(error, 'Could not update order status.'), 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSavePartialFulfilment = async () => {
+    if (!targetOrderId || submitting || !isAuthenticated || items.length === 0) return;
+    setSubmitting(true);
+    try {
+      const payload = items
+        .filter((it: any) => it.productId)
+        .map((it: any) => ({
+          productId: it.productId,
+          fulfilled: fulfilledMap[it.productId] ?? it.qty ?? 1,
+        }));
+      await vendorApi.updateOrderItems(targetOrderId, payload);
+      await loadOrder();
+      showToast('Item fulfilment updated', 'success');
+    } catch (error) {
+      showToast(getApiErrorMessage(error, 'Could not update item fulfilment.'), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -257,22 +309,97 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
               {items.length === 0 ? (
                 <LocalizedText style={styles.itemQty}>No items recorded on this order.</LocalizedText>
               ) : (
-                items.map((item, idx) => (
-                  <View key={item.productId || idx} style={styles.itemRow}>
-                    <View style={styles.itemLeft}>
-                      <LocalizedText style={styles.itemName}>{item.name}</LocalizedText>
-                      <LocalizedText style={styles.itemQty}>
-                        Qty: {item.qty} {item.unit ? `(${item.unit})` : ''}
+                items.map((item, idx) => {
+                  const fulfilledQty =
+                    item.productId && fulfilledMap[item.productId] !== undefined
+                      ? fulfilledMap[item.productId]
+                      : item.qty;
+                  return (
+                    <View key={item.productId || idx} style={styles.itemRow}>
+                      <View style={styles.itemLeft}>
+                        <LocalizedText style={styles.itemName}>{item.name}</LocalizedText>
+                        <LocalizedText style={styles.itemQty}>
+                          Qty: {item.qty} {item.unit ? `(${item.unit})` : ''}
+                        </LocalizedText>
+                      </View>
+                      {status === 'PACKING' && item.productId ? (
+                        <TouchableOpacity
+                          style={[
+                            styles.fulfillBadge,
+                            fulfilledQty === 0 && styles.fulfillBadgeMissing,
+                          ]}
+                          onPress={() =>
+                            setFulfilledMap((prev) => ({
+                              ...prev,
+                              [item.productId]: fulfilledQty > 0 ? 0 : item.qty,
+                            }))
+                          }
+                        >
+                          <LocalizedText style={styles.fulfillBadgeText}>
+                            {fulfilledQty > 0 ? `Packed (${fulfilledQty})` : 'Missing (0)'}
+                          </LocalizedText>
+                        </TouchableOpacity>
+                      ) : null}
+                      <LocalizedText style={styles.itemPrice}>
+                        {formatPaiseToRupees(item.lineTotal ?? item.price ?? 0)}
                       </LocalizedText>
                     </View>
-                    <LocalizedText style={styles.itemPrice}>
-                      {formatPaiseToRupees(item.lineTotal ?? item.price ?? 0)}
-                    </LocalizedText>
-                  </View>
-                ))
+                  );
+                })
               )}
+              {status === 'PACKING' && items.length > 0 ? (
+                <TouchableOpacity
+                  style={styles.saveItemsBtn}
+                  disabled={submitting}
+                  onPress={handleSavePartialFulfilment}
+                >
+                  <LocalizedText style={styles.saveItemsBtnText}>
+                    Save Packed Quantities
+                  </LocalizedText>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </AnimatedEntranceView>
+
+          {status === 'NEW' ? (
+            <View style={styles.card}>
+              <LocalizedText style={styles.sectionTitle}>Estimated Prep ETA (mins)</LocalizedText>
+              <View style={styles.etaChipsRow}>
+                {['15', '25', '40'].map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    style={[styles.etaChip, etaMinutesInput === m && styles.etaChipActive]}
+                    onPress={() => setEtaMinutesInput(m)}
+                  >
+                    <LocalizedText
+                      style={[
+                        styles.etaChipText,
+                        etaMinutesInput === m && styles.etaChipTextActive,
+                      ]}
+                    >
+                      {`${m} min`}
+                    </LocalizedText>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {Array.isArray(detail?.statusHistory) && detail.statusHistory.length > 0 ? (
+            <View style={styles.card}>
+              <LocalizedText style={styles.sectionTitle}>Order Timeline</LocalizedText>
+              {detail.statusHistory.map((h: any, idx: number) => (
+                <View key={idx} style={styles.historyRow}>
+                  <LocalizedText style={styles.historyStatus}>
+                    {String(h.to || '').replace(/_/g, ' ').toUpperCase()}
+                  </LocalizedText>
+                  <LocalizedText style={styles.historyTime}>
+                    {h.at ? new Date(h.at).toLocaleString() : ''}
+                  </LocalizedText>
+                </View>
+              ))}
+            </View>
+          ) : null}
 
           <AnimatedEntranceView delay={220} direction="up" distance={18}>
             <View style={styles.card}>
@@ -324,7 +451,15 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
         <AnimatedEntranceView delay={260} direction="up" distance={25} bouncy>
           <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}>
             <TouchableOpacity
-              style={styles.primaryBtn}
+              style={styles.rejectBtn}
+              scaleTo={0.94}
+              disabled={submitting}
+              onPress={() => handleTransition('cancelled', 'CANCELLED', 'Order cancelled', 'Cancelled by store')}
+            >
+              <LocalizedText style={styles.rejectText}>Cancel</LocalizedText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.primaryBtn, { flex: 2 }]}
               scaleTo={0.94}
               disabled={submitting}
               onPress={() => handleTransition('packing', 'PACKING', 'Packing started')}
@@ -339,7 +474,15 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
         <AnimatedEntranceView delay={260} direction="up" distance={25} bouncy>
           <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}>
             <TouchableOpacity
-              style={styles.primaryBtn}
+              style={styles.rejectBtn}
+              scaleTo={0.94}
+              disabled={submitting}
+              onPress={() => handleTransition('cancelled', 'CANCELLED', 'Order cancelled', 'Cancelled by store')}
+            >
+              <LocalizedText style={styles.rejectText}>Cancel</LocalizedText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.primaryBtn, { flex: 2 }]}
               scaleTo={0.94}
               disabled={submitting}
               onPress={() => handleTransition('ready_for_pickup', 'READY', 'Order marked ready for pickup')}
@@ -576,6 +719,73 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#f3f4f6',
+  },
+  fulfillBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#eef8f0',
+    marginRight: 8,
+    alignSelf: 'center',
+  },
+  fulfillBadgeMissing: {
+    backgroundColor: '#fee2e2',
+  },
+  fulfillBadgeText: {
+    fontSize: 11,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#1f2937',
+  },
+  saveItemsBtn: {
+    marginTop: 10,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#eef8f0',
+    alignItems: 'center',
+  },
+  saveItemsBtnText: {
+    fontSize: 12,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#1b6d30',
+  },
+  etaChipsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  etaChip: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    alignItems: 'center',
+  },
+  etaChipActive: {
+    backgroundColor: '#258B3E',
+    borderColor: '#258B3E',
+  },
+  etaChipText: {
+    fontSize: 13,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#374151',
+  },
+  etaChipTextActive: {
+    color: '#ffffff',
+  },
+  historyRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+  },
+  historyStatus: {
+    fontSize: 12,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#1a1a1a',
+  },
+  historyTime: {
+    fontSize: 11,
+    fontFamily: 'Poppins-Regular',
+    color: '#6b7280',
   },
 });
 

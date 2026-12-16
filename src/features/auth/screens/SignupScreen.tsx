@@ -27,7 +27,8 @@ import {
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { Chip } from '../../../shared/components/common';
 import { authApi } from '../services/authApi';
-import { ApiError } from '../../../shared/api/apiClient';
+import { apiClient, ApiError } from '../../../shared/api/apiClient';
+import { getCurrentDeviceLocation } from '../../../shared/services/deviceLocation';
 
 type FeatherIconName = React.ComponentProps<typeof Icon>['name'];
 
@@ -54,6 +55,8 @@ const SignupScreen = () => {
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
   const [pincode, setPincode] = useState('');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [detectingGps, setDetectingGps] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(0);
@@ -122,6 +125,43 @@ const SignupScreen = () => {
     };
   }, [pulseAnim, headerEntrance, formEntrance, iconEntrance]);
 
+  useEffect(() => {
+    const trimmed = pincode.trim();
+    if (trimmed.length !== 6) return;
+    let active = true;
+    apiClient
+      .get<{ city?: string; state?: string; lat?: number; lng?: number }>(
+        `/pincodes/${encodeURIComponent(trimmed)}`,
+        { anonymous: true },
+      )
+      .then((res) => {
+        if (!active) return;
+        if (res.city) setCity((prev) => (prev.trim() ? prev : res.city!));
+        if (res.state) setStateName((prev) => (prev.trim() ? prev : res.state!));
+        if (typeof res.lat === 'number' && typeof res.lng === 'number') {
+          setCoords({ lat: res.lat, lng: res.lng });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [pincode]);
+
+  const handlePinGps = async () => {
+    setDetectingGps(true);
+    try {
+      const gps = await getCurrentDeviceLocation();
+      if (gps) {
+        setCoords(gps);
+      } else {
+        showDialog('Location unavailable', 'Enable GPS permissions or enter a serviceable pincode.');
+      }
+    } finally {
+      setDetectingGps(false);
+    }
+  };
+
   const handleApplyVendor = async () => {
     if (!isValidName(fullName)) {
       showDialog('Check owner name', 'Owner name must be between 2 and 80 characters.');
@@ -158,6 +198,19 @@ const SignupScreen = () => {
 
     setIsLoading(true);
     try {
+      let resolvedCoords = coords;
+      if (!resolvedCoords) {
+        resolvedCoords = await getCurrentDeviceLocation();
+      }
+      if (!resolvedCoords) {
+        setIsLoading(false);
+        showDialog(
+          'Store location required',
+          'Please enter a serviceable 6-digit pincode or tap "Pin Store GPS Location".',
+        );
+        return;
+      }
+
       await authApi.applyVendor({
         name: fullName,
         email,
@@ -170,8 +223,8 @@ const SignupScreen = () => {
           state: stateName,
           pincode,
         },
-        lat: 18.5204,
-        lng: 73.8567,
+        lat: resolvedCoords.lat,
+        lng: resolvedCoords.lng,
       });
 
       showDialog(
@@ -415,6 +468,22 @@ const SignupScreen = () => {
               />
             </View>
 
+            <TouchableOpacity
+              style={styles.gpsBtn}
+              activeOpacity={0.8}
+              onPress={handlePinGps}
+              disabled={detectingGps}
+            >
+              <Icon name="navigation" size={15} color="#258B3E" />
+              <LocalizedText style={styles.gpsBtnText}>
+                {detectingGps
+                  ? 'Detecting store GPS...'
+                  : coords
+                    ? `Store GPS pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`
+                    : 'Pin Store GPS Location'}
+              </LocalizedText>
+            </TouchableOpacity>
+
             <CustomButton
               title="Submit Store Application"
               onPress={handleApplyVendor}
@@ -592,6 +661,23 @@ const styles = StyleSheet.create({
   signupButton: {
     marginTop: 6,
     marginBottom: 12,
+  },
+  gpsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#eef8f0',
+    borderWidth: 1,
+    borderColor: '#cfe8d5',
+    marginBottom: 10,
+  },
+  gpsBtnText: {
+    fontSize: 12,
+    fontFamily: 'Poppins-SemiBold',
+    color: '#1b6d30',
   },
   termsText: {
     fontSize: 11,

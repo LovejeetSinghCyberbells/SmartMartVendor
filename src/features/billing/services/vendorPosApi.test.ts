@@ -86,4 +86,84 @@ describe('vendorPosApi', () => {
     const voided = await vendorPosApi.voidSale('sale-1', 'Wrong item scanned');
     expect(voided.status).toBe('voided');
   });
+
+  it('unwraps Tokri { items } POS search, sends Idempotency-Key header, and normalizes PosSaleDetail fields', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          query: 'milk',
+          barcodeMatch: null,
+          items: [
+            {
+              id: 'p1',
+              name: 'Milk 1L',
+              sku: 'MLK-1',
+              barcode: '890123',
+              unit: 'l',
+              unitValue: 1,
+              unitLabel: '1 l',
+              price: 5400,
+              mrp: 5800,
+              gstRate: 5,
+              available: 18,
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(201, {
+          id: 'sale-2',
+          invoiceNo: 'INV-2026-0002',
+          status: 'completed',
+          paymentMode: 'upi',
+          items: [
+            {
+              productId: 'p1',
+              name: 'Milk 1L',
+              sku: 'MLK-1',
+              unitLabel: '1 l',
+              qty: 2,
+              unitPrice: 5400,
+              gstRate: 5,
+              gst: 540,
+              lineTotal: 10800,
+            },
+          ],
+          subtotal: 10800,
+          discount: 800,
+          taxes: 540,
+          grandTotal: 10540,
+          cashTendered: null,
+          change: null,
+          customer: { phone: '9876543210', name: 'Walk-in' },
+          createdAt: '2026-12-16T10:00:00Z',
+        }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const products = await vendorPosApi.searchProducts('milk');
+    expect(products).toHaveLength(1);
+    expect(products[0].stock).toBe(18);
+    expect(products[0].gstPct).toBe(5);
+
+    const created = await vendorPosApi.createSale({
+      items: [{ productId: 'p1', qty: 2 }],
+      paymentMode: 'upi',
+      idempotencyKey: 'pos-key-123',
+    });
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'POST',
+      headers: expect.objectContaining({
+        'Idempotency-Key': 'pos-key-123',
+      }),
+    });
+    expect(created.subtotalPaise).toBe(10800);
+    expect(created.discountPaise).toBe(800);
+    expect(created.taxPaise).toBe(540);
+    expect(created.totalPaise).toBe(10540);
+    expect(created.customerPhone).toBe('9876543210');
+    expect(created.items[0].unitPricePaise).toBe(5400);
+    expect(created.items[0].lineTotalPaise).toBe(10800);
+  });
 });

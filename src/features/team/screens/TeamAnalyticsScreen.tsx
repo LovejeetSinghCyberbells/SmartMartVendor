@@ -13,12 +13,11 @@ import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import { ScreenHeader, AnimatedEntranceView, Badge, Avatar, StatCard } from '../../../shared/components/common';
 import RoleBadge from '../components/RoleBadge';
-import { useStaffRole, EmployeeRole } from '../context/StaffRoleContext';
+import { useStaffRole } from '../context/StaffRoleContext';
 import { useFloorPager } from '../context/FloorPagerContext';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { vendorFloorApi } from '../services/vendorFloorApi';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
-import { colors } from '../../../shared/theme/colors';
 
 interface StaffWorkMetrics {
   employeeId: string;

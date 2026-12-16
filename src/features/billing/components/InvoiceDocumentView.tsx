@@ -2,14 +2,10 @@ import React from 'react';
 import {
   View,
   StyleSheet,
-  ScrollView,
-  Dimensions,
 } from 'react-native';
 import Icon from '@react-native-vector-icons/feather';
 import LocalizedText from '../../../shared/i18n/LocalizedText';
 import { InvoiceBillData } from '../utils/InvoiceDocumentGenerator';
-
-const { width } = Dimensions.get('window');
 
 interface InvoiceDocumentViewProps {
   bill: InvoiceBillData;

@@ -68,7 +68,7 @@ describe('Common Components Configuration & Registry', () => {
 
   it('has consistent and valid order filter tabs', () => {
     expect(ORDER_FILTERS).toBeDefined();
-    expect(ORDER_FILTERS.length).toBe(6);
+    expect(ORDER_FILTERS.length).toBe(8);
     expect(ORDER_FILTERS.map((f) => f.key)).toEqual([
       'ALL',
       'NEW',
@@ -76,6 +76,8 @@ describe('Common Components Configuration & Registry', () => {
       'READY',
       'OUT_FOR_DELIVERY',
       'DELIVERED',
+      'REJECTED',
+      'CANCELLED',
     ]);
   });
 

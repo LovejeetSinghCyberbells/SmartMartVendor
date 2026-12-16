@@ -14,7 +14,6 @@ import { useStaffRole } from '../context/StaffRoleContext';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { vendorFloorApi } from '../services/vendorFloorApi';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
-import { colors } from '../../../shared/theme/colors';
 
 interface ShiftActivity {
   id: string;

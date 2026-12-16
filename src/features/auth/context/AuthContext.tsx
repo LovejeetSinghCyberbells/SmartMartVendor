@@ -7,6 +7,7 @@ import React, {
   type ReactNode,
 } from 'react';
 import { setAccessToken } from '../../../shared/api/apiClient';
+import { vendorRealtimeSocket } from '../../../shared/services/realtimeSocket';
 import { devicesApi } from '../../account/services/devicesApi';
 import { authApi, type SessionUser } from '../services/authApi';
 
@@ -35,6 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (identifier: string, password: string) => {
     const res = await authApi.login(identifier, password);
     setUser(res.user);
+    vendorRealtimeSocket.connect(res.accessToken);
     devicesApi.syncStoredDeviceIfPresent().catch(() => {});
     return res.user;
   }, []);
@@ -48,6 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }) => {
       const res = await authApi.registerCustomer(input);
       setUser(res.user);
+      vendorRealtimeSocket.connect(res.accessToken);
       return res.user;
     },
     [],
@@ -55,11 +58,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      vendorRealtimeSocket.disconnect();
       await devicesApi.unregisterDevice().catch(() => {});
       await authApi.logout();
     } catch {
       setAccessToken(null);
     } finally {
+      vendorRealtimeSocket.disconnect();
       setUser(null);
     }
   }, []);
@@ -69,14 +74,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const token = await authApi.refresh();
       if (!token) {
+        vendorRealtimeSocket.disconnect();
         setUser(null);
         return null;
       }
       const me = await authApi.me();
       setUser(me);
+      vendorRealtimeSocket.connect(token);
       devicesApi.syncStoredDeviceIfPresent().catch(() => {});
       return me;
     } catch {
+      vendorRealtimeSocket.disconnect();
       setAccessToken(null);
       setUser(null);
       return null;

@@ -6,9 +6,9 @@ import Icon from '@react-native-vector-icons/feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenHeader, Chip, ListItem, InfoBanner } from '../../../shared/components/common';
 
-const APP_NAME = 'SmartMart Vendor';
+const APP_NAME = 'SmartMartKart Vendor';
 const LAST_UPDATED = 'October 26, 2026';
-const SUPPORT_EMAIL = 'privacy@yourapp.com'; // replace with your real address
+const SUPPORT_EMAIL = 'privacy@smartmartkart.com';
 
 interface PolicySection {
   id: string;
@@ -20,7 +20,6 @@ interface PolicySection {
   bullets?: string[];
 }
 
-// PLACEHOLDER COPY: replace with your real policy, reviewed by a lawyer.
 const SECTIONS: PolicySection[] = [
   {
     id: 'collect',
@@ -214,7 +213,7 @@ const PrivacyPolicyScreen = ({ navigation }: any) => {
       delay: 300 + SECTIONS.length * 70,
       useNativeDriver: true,
     }).start();
-  }, []);
+  }, [chipsAnim, contactAnim, headerAnim, introAnim, sectionAnims]);
 
   useEffect(() => {
     Animated.spring(topBtnAnim, {
@@ -223,7 +222,7 @@ const PrivacyPolicyScreen = ({ navigation }: any) => {
       tension: 70,
       useNativeDriver: true,
     }).start();
-  }, [showTop]);
+  }, [showTop, topBtnAnim]);
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = e.nativeEvent.contentOffset.y;

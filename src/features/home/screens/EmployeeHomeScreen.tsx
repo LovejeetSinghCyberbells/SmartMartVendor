@@ -19,6 +19,8 @@ import {
   AnimatedSectionWrapper,
 } from '../components/animations';
 import { useStaffRole, RoleBadge, useFloorPager, useStaffChat } from '../../team';
+import { useAuth } from '../../auth/context/AuthContext';
+import { vendorRealtimeSocket } from '../../../shared/services/realtimeSocket';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { colors } from '../../../shared/theme/colors';
 import {
@@ -36,51 +38,20 @@ const STAFF_CURRENT_TASKS: Record<
     hours: string;
     accuracy: string;
   }
-> = {
-  'emp-1': {
-    currentTask: 'General Store Floor Supervision & Quality Audit',
-    currentZone: 'Manager Cabin #1',
-    tasksToday: 34,
-    hours: '06h 15m',
-    accuracy: '99.8%',
-  },
-  'emp-2': {
-    currentTask: 'Walk-in POS Checkout • Scanning Customer Basket (12 items)',
-    currentZone: 'Billing Counter Register #1',
-    tasksToday: 26,
-    hours: '05h 42m',
-    accuracy: '99.6%',
-  },
-  'emp-3': {
-    currentTask: 'Picking Order #TK-1024 • Dairy, Milk & Bread (8 items)',
-    currentZone: 'Aisle 2 Dairy Chiller',
-    tasksToday: 16,
-    hours: '05h 18m',
-    accuracy: '99.1%',
-  },
-  'emp-4': {
-    currentTask: 'Restocking Fresh Produce & Shelf Barcode Verification',
-    currentZone: 'Aisle 1 Farm Produce',
-    tasksToday: 22,
-    hours: '04h 50m',
-    accuracy: '98.9%',
-  },
-  'emp-5': {
-    currentTask: 'Register #2 Cash Drawer Count & Aisle 3 Restocking',
-    currentZone: 'Billing Counter #2',
-    tasksToday: 18,
-    hours: '04h 10m',
-    accuracy: '99.0%',
-  },
-};
+> = {};
 
-const TASKS = [
-  { id: '1', orderId: 'TK-1024', type: 'Pick', items: 8, aisle: 'Aisle 2 • Dairy', priority: 'High', time: '2 min' },
-  { id: '2', orderId: 'TK-1021', type: 'Pack', items: 5, aisle: 'Packing Station #1', priority: 'Normal', time: '8 min' },
-  { id: '3', orderId: 'TK-1019', type: 'Pick', items: 12, aisle: 'Aisle 4 • Staples', priority: 'High', time: '12 min' },
-];
+const TASKS: Array<{
+  id: string;
+  orderId: string;
+  type: string;
+  items: number;
+  aisle: string;
+  priority: string;
+  time: string;
+}> = [];
 
 const EmployeeHomeScreen = ({ navigation }: any) => {
+  const { isAuthenticated } = useAuth();
   const [isLoading, setIsLoading] = useState(true);
   const [dashboard, setDashboard] = useState<VendorDashboardResponse | null>(null);
   const [tasks, setTasks] = useState(TASKS);
@@ -114,41 +85,54 @@ const EmployeeHomeScreen = ({ navigation }: any) => {
   useEffect(() => {
     let active = true;
 
-    Promise.allSettled([
-      vendorHomeApi.getDashboard(),
-      vendorHomeApi.getRecentOrders(5),
-    ])
-      .then(([dashRes, ordersRes]) => {
-        if (!active) {
-          return;
-        }
-        if (dashRes.status === 'fulfilled') {
-          setDashboard(dashRes.value);
-        }
-        if (ordersRes.status === 'fulfilled' && ordersRes.value.data.length > 0) {
-          setTasks(
-            ordersRes.value.data.slice(0, 5).map((o, idx) => ({
-              id: o.id || String(idx + 1),
-              orderId: o.orderNumber || o.id,
-              type: o.status === 'packing' ? 'Pack' : 'Pick',
-              items: o.itemCount ?? o.items?.reduce((sum, i) => sum + i.qty, 0) ?? 0,
-              aisle: 'Store Floor',
-              priority: o.status === 'placed' ? 'High' : 'Normal',
-              time: 'Live',
-            })),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoading(false);
-        }
-      });
+    const loadFloor = () => {
+      if (!isAuthenticated) {
+        setIsLoading(false);
+        return;
+      }
+      Promise.allSettled([
+        vendorHomeApi.getDashboard(),
+        vendorHomeApi.getRecentOrders(8),
+      ])
+        .then(([dashRes, ordersRes]) => {
+          if (!active) return;
+          if (dashRes.status === 'fulfilled') {
+            setDashboard(dashRes.value);
+          }
+          if (ordersRes.status === 'fulfilled') {
+            const activeOrders = ordersRes.value.data.filter(
+              (o) => !['delivered', 'cancelled', 'rejected'].includes(o.status.toLowerCase()),
+            );
+            setTasks(
+              activeOrders.slice(0, 6).map((o, idx) => ({
+                id: o.id || String(idx + 1),
+                orderId: o.orderNo || o.orderNumber || o.id,
+                type: o.status === 'packing' ? 'Pack' : 'Pick',
+                items: o.itemCount ?? o.items?.reduce((sum, i) => sum + i.qty, 0) ?? 0,
+                aisle: o.status === 'ready_for_pickup' ? 'Dispatch Bay' : 'Store Floor',
+                priority: o.status === 'placed' ? 'High' : 'Normal',
+                time: o.placedAt
+                  ? new Date(o.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                  : 'Live',
+              })),
+            );
+          }
+        })
+        .finally(() => {
+          if (active) setIsLoading(false);
+        });
+    };
+
+    loadFloor();
+    const unsubCreated = vendorRealtimeSocket.on('order.created', loadFloor);
+    const unsubChanged = vendorRealtimeSocket.on('order.status_changed', loadFloor);
 
     return () => {
       active = false;
+      unsubCreated();
+      unsubChanged();
     };
-  }, []);
+  }, [isAuthenticated]);
 
   if (isLoading) {
     return <EmployeeHomeSkeleton />;
@@ -158,57 +142,54 @@ const EmployeeHomeScreen = ({ navigation }: any) => {
   const stats =
     currentEmployee.role === 'BILLER'
       ? [
-          { number: '24', label: 'Bills Made' },
-          { number: '₹18,450', label: 'Cash & UPI' },
-          { number: '1.8m', label: 'Avg Speed' },
+          { number: String(dashboard?.ordersToday?.total ?? 0), label: 'Today Orders' },
+          {
+            number: dashboard ? formatPaiseToRupees(dashboard.revenueToday.net ?? dashboard.revenueToday.gross ?? 0) : '₹0',
+            label: 'Store Sales',
+          },
+          { number: String(dashboard?.pendingCount ?? 0), label: 'Pending' },
         ]
       : currentEmployee.role === 'ORDERS'
       ? [
           {
-            number: dashboard ? String(dashboard.ordersToday.total) : '14',
-            label: 'Picked',
+            number: dashboard ? String(dashboard.ordersToday.total) : '0',
+            label: 'Orders Today',
           },
           {
-            number: dashboard ? String(dashboard.ordersToday.byStatus?.packing ?? 0) : '3',
+            number: dashboard ? String(dashboard.ordersToday.byStatus?.packing ?? 0) : '0',
             label: 'In Packing',
           },
           {
             number: dashboard
               ? String(dashboard.ordersToday.byStatus?.ready_for_pickup ?? 0)
-              : '5',
+              : '0',
             label: 'Rider Ready',
           },
         ]
       : currentEmployee.role === 'INVENTORY'
       ? [
-          { number: '48', label: 'Audited' },
-          {
-            number: dashboard ? String(dashboard.lowStockCount) : '6',
-            label: 'Low Stock',
-          },
-          {
-            number: dashboard ? String(dashboard.outOfStockCount) : '12',
-            label: 'Out of Stock',
-          },
+          { number: String(dashboard?.lowStockCount ?? 0), label: 'Low Stock' },
+          { number: String(dashboard?.outOfStockCount ?? 0), label: 'Out of Stock' },
+          { number: String(dashboard?.inFlightCount ?? 0), label: 'Active Orders' },
         ]
       : currentEmployee.role === 'MANAGER'
       ? [
-          { number: `${allStaff.length}/${allStaff.length}`, label: 'On Duty' },
+          { number: `${allStaff.filter((s) => s.status === 'Active').length}/${Math.max(1, allStaff.length)}`, label: 'On Duty' },
           {
-            number: dashboard ? String(dashboard.ordersToday.total) : '116',
-            label: 'Tasks Done',
+            number: dashboard ? String(dashboard.ordersToday.total) : '0',
+            label: 'Orders Today',
           },
           {
             number: dashboard
-              ? formatPaiseToRupees(dashboard.revenueToday.gross)
-              : '₹42,850',
-            label: 'Revenue',
+              ? formatPaiseToRupees(dashboard.revenueToday.net ?? dashboard.revenueToday.gross ?? 0)
+              : '₹0',
+            label: 'Net Revenue',
           },
         ]
       : [
-          { number: '14', label: 'Tasks Done' },
-          { number: '3', label: 'Pending' },
-          { number: '18', label: 'Bills Made' },
+          { number: String(tasks.length), label: 'Active Tasks' },
+          { number: String(dashboard?.pendingCount ?? 0), label: 'Pending' },
+          { number: String(dashboard?.ordersToday?.total ?? 0), label: 'Today Orders' },
         ];
 
   return (
@@ -228,7 +209,11 @@ const EmployeeHomeScreen = ({ navigation }: any) => {
                   {currentEmployee.roleTitle}
                 </LocalizedText>
               </View>
-              <LocalizedText style={styles.storeSub}>Green Basket Kirana • #TK-VB-8821</LocalizedText>
+              <LocalizedText style={styles.storeSub}>
+                {dashboard?.storeName
+                  ? `${dashboard.storeName} • #${dashboard.vendorId.slice(-6).toUpperCase()}`
+                  : 'SmartMartKart Store Floor'}
+              </LocalizedText>
             </View>
             <View style={styles.headerRightActions}>
               {/* Staff Floor Chat Button */}

@@ -5,7 +5,6 @@ import {
   ScrollView,
   StatusBar,
   Animated,
-  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '@react-native-vector-icons/feather';
@@ -15,33 +14,55 @@ import {
   ScreenHeader,
   AnimatedEntranceView,
 } from '../../../shared/components/common';
+import { useAuth } from '../../auth/context/AuthContext';
+import { vendorApi } from '../../vendor/services/vendorApi';
 import { colors } from '../../../shared/theme/colors';
 
 const PRESET_AMOUNTS = [250, 500, 1000, 2000, 5000];
 
-const TIERS = [
-  { name: 'Bronze', fee: '15%', orders: '0 - 100', color: '#b45309', active: false },
-  { name: 'Silver', fee: '12%', orders: '101 - 500', color: colors.primary, active: true },
-  { name: 'Gold', fee: '9%', orders: '501 - 1,500', color: '#eab308', active: false },
-  { name: 'Platinum', fee: '6%', orders: '1,500+', color: '#6366f1', active: false },
-];
-
 export const CommissionRateScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const { isAuthenticated } = useAuth();
   const [orderAmount, setOrderAmount] = useState(1000);
+  const [commissionPct, setCommissionPct] = useState(12);
+  const [orderCount, setOrderCount] = useState(0);
 
   // Animated progress bar for tier progression
   const tierProgress = useRef(new Animated.Value(0)).current;
   const shimmerAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    Promise.allSettled([
+      vendorApi.getStoreProfile(),
+      vendorApi.getEarnings(),
+    ]).then(([profileRes, earningsRes]) => {
+      if (!active) return;
+      if (profileRes.status === 'fulfilled') {
+        const rate = profileRes.value.commissionPct ?? profileRes.value.commissionRate;
+        if (typeof rate === 'number' && rate >= 0) {
+          setCommissionPct(rate);
+        }
+      }
+      if (earningsRes.status === 'fulfilled') {
+        setOrderCount(earningsRes.value.orderCount ?? 0);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    const progress = Math.min(1, orderCount / 500);
     Animated.timing(tierProgress, {
-      toValue: 0.684, // 342 / 500 = 68.4%
-      duration: 1200,
+      toValue: progress,
+      duration: 900,
       useNativeDriver: false,
     }).start();
 
-    Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(shimmerAnim, {
           toValue: 1,
@@ -54,11 +75,13 @@ export const CommissionRateScreen = ({ navigation }: any) => {
           useNativeDriver: true,
         }),
       ])
-    ).start();
-  }, [tierProgress, shimmerAnim]);
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [orderCount, tierProgress, shimmerAnim]);
 
   // Calculations
-  const platformFeeRate = 0.12; // 12%
+  const platformFeeRate = commissionPct / 100;
   const pgFeeRate = 0.018; // 1.8%
   const gstRate = 0.18; // 18% on platform fee
 
@@ -99,21 +122,23 @@ export const CommissionRateScreen = ({ navigation }: any) => {
                   <Icon name="award" size={20} color="#ffffff" />
                 </View>
                 <View>
-                  <LocalizedText style={styles.tierTitle}>Silver Tier Partner</LocalizedText>
-                  <LocalizedText style={styles.tierSub}>Active Platform Rate: 12%</LocalizedText>
+                  <LocalizedText style={styles.tierTitle}>Active Store Commission</LocalizedText>
+                  <LocalizedText style={styles.tierSub}>
+                    {`Current Platform Rate: ${commissionPct}%`}
+                  </LocalizedText>
                 </View>
               </View>
 
               <View style={styles.activeRatePill}>
-                <LocalizedText style={styles.activeRateText}>12% Fee</LocalizedText>
+                <LocalizedText style={styles.activeRateText}>{`${commissionPct}% Fee`}</LocalizedText>
               </View>
             </View>
 
             {/* Progress to next tier */}
             <View style={styles.tierTrackCard}>
               <View style={styles.tierTrackHeader}>
-                <LocalizedText style={styles.trackLabel}>Progress to Gold Tier (9% fee)</LocalizedText>
-                <LocalizedText style={styles.trackScore}>342 / 500 Orders</LocalizedText>
+                <LocalizedText style={styles.trackLabel}>Completed Store Orders</LocalizedText>
+                <LocalizedText style={styles.trackScore}>{`${orderCount} Orders`}</LocalizedText>
               </View>
 
               <View style={styles.trackBar}>
@@ -146,7 +171,12 @@ export const CommissionRateScreen = ({ navigation }: any) => {
             <LocalizedText style={styles.ladderTitle}>Commission Slab Structure</LocalizedText>
 
             <View style={styles.ladderRow}>
-              {TIERS.map((tier) => (
+              {[
+                { name: 'Standard', fee: '15%', orders: '0 - 100', active: commissionPct >= 15 },
+                { name: 'Growth', fee: '12%', orders: '101 - 500', active: commissionPct >= 11 && commissionPct < 15 },
+                { name: 'Scale', fee: '9%', orders: '501 - 1,500', active: commissionPct > 6 && commissionPct < 11 },
+                { name: 'Partner', fee: `${commissionPct}%`, orders: 'Custom', active: commissionPct <= 6 },
+              ].map((tier) => (
                 <View
                   key={tier.name}
                   style={[
