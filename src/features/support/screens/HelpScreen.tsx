@@ -6,15 +6,16 @@ import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacit
 import Icon from '@react-native-vector-icons/feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenHeader, SearchBar, ListItem, InfoBanner } from '../../../shared/components/common';
+import { supportApi, type Faq as ApiFaq } from '../services/supportApi';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-const SUPPORT_PHONE = '+12025550147';
-const SUPPORT_EMAIL = 'support@yourapp.com';
+const DEFAULT_SUPPORT_PHONE = '+911800000000';
+const DEFAULT_SUPPORT_EMAIL = 'support@tokri.in';
 
-type CategoryId = 'all' | 'orders' | 'payments' | 'delivery' | 'account';
+type CategoryId = 'all' | 'orders' | 'payments' | 'delivery' | 'account' | 'stores' | 'other';
 
 interface Faq {
   id: string;
@@ -183,6 +184,38 @@ const HelpScreen = ({ navigation }: any) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CategoryId>('all');
   const [openId, setOpenId] = useState<string | null>(null);
+  const [faqs, setFaqs] = useState<Faq[]>(FAQS);
+  const [supportPhone, setSupportPhone] = useState(DEFAULT_SUPPORT_PHONE);
+  const [supportEmail, setSupportEmail] = useState(DEFAULT_SUPPORT_EMAIL);
+
+  useEffect(() => {
+    let active = true;
+    supportApi
+      .getFaqs()
+      .then((res: ApiFaq[]) => {
+        if (!active || !Array.isArray(res) || res.length === 0) return;
+        setFaqs(
+          res.map((item) => ({
+            id: item.id,
+            category: item.category || 'other',
+            question: item.question,
+            answer: item.answer,
+          })),
+        );
+      })
+      .catch(() => {});
+    supportApi
+      .getPublicSettings()
+      .then((settings) => {
+        if (!active) return;
+        if (settings.supportPhone) setSupportPhone(settings.supportPhone);
+        if (settings.supportEmail) setSupportEmail(settings.supportEmail);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Animations
   const headerAnim = useRef(new Animated.Value(0)).current;
@@ -234,13 +267,13 @@ const HelpScreen = ({ navigation }: any) => {
 
   const filteredFaqs = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return FAQS.filter((f) => {
+    return faqs.filter((f) => {
       const matchCat = category === 'all' || f.category === category;
       const matchQuery =
         !q || f.question.toLowerCase().includes(q) || f.answer.toLowerCase().includes(q);
       return matchCat && matchQuery;
     });
-  }, [query, category]);
+  }, [faqs, query, category]);
 
   const animateLayout = () =>
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -268,11 +301,11 @@ const HelpScreen = ({ navigation }: any) => {
         navigation.navigate('LiveChatScreen');
         break;
       case 'call':
-        Linking.openURL(`tel:${SUPPORT_PHONE}`).catch(() => {});
+        Linking.openURL(`tel:${supportPhone}`).catch(() => {});
         break;
       case 'email':
         Linking.openURL(
-          `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Help needed')}`
+          `mailto:${supportEmail}?subject=${encodeURIComponent('Help needed')}`
         ).catch(() => {});
         break;
     }

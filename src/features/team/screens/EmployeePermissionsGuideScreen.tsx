@@ -13,11 +13,24 @@ import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import { ScreenHeader, AnimatedEntranceView, Badge } from '../../../shared/components/common';
 import { useStaffRole } from '../context/StaffRoleContext';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorFloorApi } from '../services/vendorFloorApi';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { getApiErrorMessage } from '../../../shared/api/apiClient';
 import { colors } from '../../../shared/theme/colors';
+
+const MODULE_PERMISSION_MAP: Record<string, string[]> = {
+  'Void / Refund Bills': ['billing.void'],
+  'Create POS Bills': ['billing.create', 'billing.view'],
+  'Manage Orders': ['orders.update', 'orders.view'],
+  'Manage Inventory & Products': ['products.manage', 'inventory.adjust'],
+  'Manage Store Team': ['staff.manage'],
+};
 
 const EmployeePermissionsGuideScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { currentEmployee } = useStaffRole();
   const { showToast } = useFeedback();
 
@@ -27,9 +40,24 @@ const EmployeePermissionsGuideScreen = ({ navigation }: any) => {
 
   const perms = currentEmployee.permissions;
 
-  const handleSendPermissionRequest = () => {
-    if (!requestReason.trim()) {
-      showToast('Please enter the reason for elevation request', 'info');
+  const handleSendPermissionRequest = async () => {
+    if (requestReason.trim().length < 3) {
+      showToast('Please enter a reason (min 3 characters)', 'info');
+      return;
+    }
+    if (isAuthenticated) {
+      try {
+        const requestedPerms = MODULE_PERMISSION_MAP[requestedModule] || ['orders.update'];
+        await vendorFloorApi.createAccessRequest({
+          permissions: requestedPerms,
+          reason: `${requestedModule}: ${requestReason.trim()}`,
+        });
+        setShowRequestModal(false);
+        setRequestReason('');
+        showToast(`Access request for "${requestedModule}" submitted`, 'success');
+      } catch (error) {
+        showToast(getApiErrorMessage(error, 'Could not submit access request.'), 'error');
+      }
       return;
     }
     setShowRequestModal(false);

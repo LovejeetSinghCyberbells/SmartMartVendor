@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { useStaffRole } from './StaffRoleContext';
+import { FloorAlertView, vendorFloorApi } from '../services/vendorFloorApi';
 import { safeVibrate, safeVibrationCancel } from '../../../shared/utils/vibration';
 
 export interface SummonAlert {
@@ -101,14 +103,71 @@ const INITIAL_RECENT_ALERTS: SummonAlert[] = [
   },
 ];
 
+function mapAlertViewToSummon(a: FloorAlertView): SummonAlert {
+  const isUrgent = a.kind === 'summon';
+  const status: SummonAlert['status'] =
+    a.response === 'on_my_way'
+      ? 'ACKNOWLEDGED'
+      : a.response === 'silenced' || a.response === 'dismissed'
+        ? 'DISMISSED'
+        : isUrgent
+          ? 'RINGING'
+          : 'NOTIFIED';
+  return {
+    id: a.id,
+    senderId: a.from?.id || '',
+    senderName: a.from?.name || 'Manager',
+    senderRole: 'Store Manager',
+    targetEmployeeId: a.to?.id || '',
+    targetEmployeeName: a.to?.name || 'Staff Member',
+    location: a.location || 'Cabin',
+    message: a.message,
+    isUrgentRing: isUrgent,
+    totalSeconds: isUrgent ? a.ringSeconds || 20 : 0,
+    remainingSeconds: isUrgent ? a.ringSeconds || 20 : 0,
+    timestamp: new Date(a.createdAt).getTime() || Date.now(),
+    status,
+  };
+}
+
 export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { currentEmployee, allStaff } = useStaffRole();
   const [activeAlert, setActiveAlert] = useState<SummonAlert | null>(null);
   const [recentAlerts, setRecentAlerts] = useState<SummonAlert[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isVibratingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    vendorFloorApi
+      .getActiveAlerts()
+      .then((alerts) => {
+        if (!active || !Array.isArray(alerts)) return;
+        const mapped = alerts.map(mapAlertViewToSummon);
+        if (mapped.length > 0) {
+          setActiveAlert(mapped[0]);
+        }
+      })
+      .catch(() => {});
+    if (currentEmployee.permissions?.staff?.manage) {
+      vendorFloorApi
+        .getAlertLog(1, 20)
+        .then((page) => {
+          if (active && Array.isArray(page.data)) {
+            setRecentAlerts(page.data.map(mapAlertViewToSummon));
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, currentEmployee.permissions?.staff?.manage]);
 
   // Vibration Helpers
   const startVibration = () => {
@@ -210,6 +269,12 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
 
     setActiveAlert(alertItem);
     setRecentAlerts((prev) => [alertItem, ...prev.slice(0, 24)]);
+
+    if (isAuthenticated) {
+      vendorFloorApi
+        .notifyTeam({ message, location, staffIds: [targetEmployeeId] })
+        .catch(() => {});
+    }
   };
 
   // Ring Employee Phone for 20 Seconds
@@ -240,6 +305,17 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
 
     setActiveAlert(alertItem);
     setRecentAlerts((prev) => [alertItem, ...prev.slice(0, 24)]);
+
+    if (isAuthenticated) {
+      vendorFloorApi
+        .summonStaff(targetEmployeeId, { message, location })
+        .then((created) => {
+          const mapped = mapAlertViewToSummon(created);
+          setActiveAlert(mapped);
+          setRecentAlerts((prev) => [mapped, ...prev.slice(1, 24)]);
+        })
+        .catch(() => {});
+    }
   };
 
   // Quick Demo Simulator to test incoming alert on this device
@@ -274,6 +350,9 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (isAuthenticated && !alertId.startsWith('test-') && !alertId.startsWith('ring-') && !alertId.startsWith('alert-')) {
+      vendorFloorApi.respondAlert(alertId, 'on_my_way').catch(() => {});
+    }
 
     setActiveAlert((prev) => {
       if (prev && prev.id === alertId) {
@@ -295,6 +374,9 @@ export const FloorPagerProvider: React.FC<{ children: React.ReactNode }> = ({
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
+    }
+    if (isAuthenticated && !alertId.startsWith('test-') && !alertId.startsWith('ring-') && !alertId.startsWith('alert-')) {
+      vendorFloorApi.respondAlert(alertId, 'dismissed').catch(() => {});
     }
 
     setActiveAlert((prev) => {

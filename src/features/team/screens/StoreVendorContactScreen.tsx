@@ -15,24 +15,53 @@ import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacit
 import { ScreenHeader, AnimatedEntranceView, Badge, SummaryRow, Divider, Avatar } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { useFloorPager, useStaffChat } from '../../team';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorApi, VendorStoreProfile } from '../../vendor/services/vendorApi';
+import { vendorFloorApi } from '../services/vendorFloorApi';
 import { colors } from '../../../shared/theme/colors';
 
 const StoreVendorContactScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { showToast } = useFeedback();
   const { sendCabinNotification } = useFloorPager();
   const { openDirectChatWithStaff } = useStaffChat();
 
   const [quickNote, setQuickNote] = useState('');
+  const [storeProfile, setStoreProfile] = useState<VendorStoreProfile | null>(null);
+  const [ownerMember, setOwnerMember] = useState<{ id: string; name: string; phone: string | null } | null>(null);
+
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    Promise.all([
+      vendorApi.getStoreProfile().catch(() => null),
+      vendorFloorApi.getTeamDirectory().catch(() => []),
+    ]).then(([profile, directory]) => {
+      if (!active) return;
+      if (profile) setStoreProfile(profile);
+      const owner = directory.find((m) => m.isOwner) || directory[0];
+      if (owner) setOwnerMember({ id: owner.id, name: owner.name, phone: owner.phone });
+    });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const ownerName = storeProfile?.contact?.ownerName || ownerMember?.name || 'Store Owner';
+  const ownerPhone = storeProfile?.contact?.phone || storeProfile?.phone || ownerMember?.phone || '+919876543210';
+  const ownerEmail = storeProfile?.contact?.email || storeProfile?.email || 'support@tokri.in';
+  const storeTitle = storeProfile?.storeName || 'Store Outlet';
 
   const handleCallOwner = () => {
-    Linking.openURL('tel:+919876543210').catch(() => {
+    Linking.openURL(`tel:${ownerPhone}`).catch(() => {
       showToast('Could not open phone dialer', 'error');
     });
   };
 
   const handleSendFloorNote = (messageText: string) => {
-    sendCabinNotification('emp-1', 'Manager Cabin #1', messageText);
+    sendCabinNotification(ownerMember?.id || 'emp-1', 'Manager Cabin #1', messageText);
     showToast(`Floor page sent to Manager Cabin: "${messageText}"`, 'success');
   };
 
@@ -57,14 +86,14 @@ const StoreVendorContactScreen = ({ navigation }: any) => {
                 style={{ marginRight: 14 }}
               />
               <View style={{ flex: 1 }}>
-                <LocalizedText style={styles.ownerName}>Rajesh Kumar</LocalizedText>
+                <LocalizedText style={styles.ownerName}>{ownerName}</LocalizedText>
                 <LocalizedText style={styles.ownerRole}>
                   Store Owner &amp; Principal Vendor
                 </LocalizedText>
                 <View style={styles.storeBadgeRow}>
                   <Icon name="shopping-bag" size={12} color="#258B3E" style={{ marginRight: 4 }} />
                   <LocalizedText style={styles.storeBadgeText}>
-                    Green Basket Kirana (#TK-VB-8821)
+                    {storeTitle}
                   </LocalizedText>
                 </View>
               </View>
@@ -72,8 +101,8 @@ const StoreVendorContactScreen = ({ navigation }: any) => {
             </View>
 
             <View style={styles.contactDetails}>
-              <SummaryRow icon="phone" label="Phone" value="+91 98765 43210" />
-              <SummaryRow icon="mail" label="Email" value="rajesh.kumar@greenbasket.in" />
+              <SummaryRow icon="phone" label="Phone" value={ownerPhone} />
+              <SummaryRow icon="mail" label="Email" value={ownerEmail} />
               <SummaryRow icon="map-pin" label="Location" value="Store Management Office (Cabin #1)" />
             </View>
 

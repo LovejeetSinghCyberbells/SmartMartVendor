@@ -110,7 +110,7 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
   const categories = ['All', 'Dairy', 'Pantry', 'Flours', 'Snacks', 'Beverages', 'Veggies', 'Bakery'];
 
   // Update Stock
-  const handleAdjustStock = (productId: string, delta: number) => {
+  const handleAdjustStock = async (productId: string, delta: number) => {
     if (!permissions.products.update) {
       Alert.alert('Permission Restricted', 'You do not have permission to update product stock.');
       return;
@@ -128,18 +128,29 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
         return item;
       })
     );
+    if (isAuthenticated) {
+      try {
+        await vendorApi.adjustStock(productId, {
+          delta,
+          reason: delta >= 0 ? 'restock' : 'manual',
+        });
+      } catch (err: any) {
+        Alert.alert('Stock Update Failed', err?.message || 'Could not save stock change.');
+      }
+    }
   };
 
   // Toggle Availability
-  const handleToggleAvailability = (productId: string) => {
+  const handleToggleAvailability = async (productId: string) => {
     if (!permissions.products.update) {
       Alert.alert('Permission Restricted', 'You do not have permission to change product status.');
       return;
     }
+    let nextState = false;
     setProducts((prev) =>
       prev.map((item) => {
         if (item.id === productId) {
-          const nextState = !item.isAvailable;
+          nextState = !item.isAvailable;
           return {
             ...item,
             isAvailable: nextState,
@@ -148,28 +159,44 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
         return item;
       })
     );
+    if (isAuthenticated) {
+      try {
+        await vendorApi.updateProduct(productId, { isActive: nextState });
+      } catch (err: any) {
+        Alert.alert('Update Failed', err?.message || 'Could not update product status.');
+      }
+    }
   };
 
   // Save Price
-  const handleSavePrice = () => {
+  const handleSavePrice = async () => {
     if (!editingProduct) return;
     const priceNum = parseFloat(newPrice);
     if (isNaN(priceNum) || priceNum <= 0) {
       Alert.alert('Invalid Price', 'Please enter a valid product price');
       return;
     }
+    const targetId = editingProduct.id;
+    const pricePaise = Math.round(priceNum * 100);
 
     setProducts((prev) =>
       prev.map((item) =>
-        item.id === editingProduct.id ? { ...item, price: priceNum } : item
+        item.id === targetId ? { ...item, price: priceNum } : item
       )
     );
     setEditingProduct(null);
     setNewPrice('');
+    if (isAuthenticated) {
+      try {
+        await vendorApi.updateProduct(targetId, { price: pricePaise, mrp: pricePaise });
+      } catch (err: any) {
+        Alert.alert('Price Update Failed', err?.message || 'Could not update product price.');
+      }
+    }
   };
 
   // Add New Product SKU
-  const handleSaveNewProduct = () => {
+  const handleSaveNewProduct = async () => {
     if (!addName.trim() || !addPrice.trim()) {
       Alert.alert('Missing Fields', 'Please enter product name and price.');
       return;
@@ -179,6 +206,53 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
     if (isNaN(priceNum) || priceNum <= 0) {
       Alert.alert('Invalid Price', 'Please enter a valid product price.');
       return;
+    }
+    const pricePaise = Math.round(priceNum * 100);
+    const skuCode = `SKU-${Date.now().toString().slice(-6)}`;
+
+    if (isAuthenticated) {
+      try {
+        const categoriesList = await vendorApi.listCategories();
+        const matchedCat =
+          categoriesList.find((c) => c.name.toLowerCase().includes(addCategory.toLowerCase())) ||
+          categoriesList[0];
+        if (!matchedCat?.id) {
+          Alert.alert('Category Required', 'Please create a store category first.');
+          return;
+        }
+        const created = await vendorApi.createProduct({
+          name: addName.trim(),
+          categoryId: matchedCat.id,
+          unit: 'piece',
+          unitValue: 1,
+          sku: skuCode,
+          ...(addBarcode.trim() ? { barcode: addBarcode.trim() } : {}),
+          mrp: pricePaise,
+          price: pricePaise,
+          openingStock: stockNum,
+        });
+        const newSKU: StoreProduct = {
+          id: created.id,
+          name: created.name,
+          category: matchedCat.name,
+          price: Math.round((created.price ?? pricePaise) / 100),
+          stock: stockNum,
+          unit: addUnit.trim() || '1 pc',
+          isAvailable: stockNum > 0,
+          aisle: addAisle.trim() || 'Aisle 1',
+          barcode: created.barcode || addBarcode.trim(),
+        };
+        setProducts((prev) => [newSKU, ...prev]);
+        setShowAddModal(false);
+        setAddName('');
+        setAddPrice('');
+        setAddBarcode('');
+        Alert.alert('Product Added', `"${newSKU.name}" has been added to store inventory.`);
+        return;
+      } catch (err: any) {
+        Alert.alert('Could Not Add Product', err?.message || 'Failed to save product.');
+        return;
+      }
     }
 
     const newSKU: StoreProduct = {
@@ -215,8 +289,15 @@ export const StoreProductsScreen: React.FC<{ navigation?: any; isTab?: boolean }
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => {
+          onPress: async () => {
             setProducts((prev) => prev.filter((p) => p.id !== productId));
+            if (isAuthenticated) {
+              try {
+                await vendorApi.deleteProduct(productId);
+              } catch (err: any) {
+                Alert.alert('Delete Failed', err?.message || 'Could not delete product.');
+              }
+            }
           },
         },
       ]

@@ -222,7 +222,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (response.status === 401 && !anonymous && !_retried) {
-    const error = await parseErrorResponse(response.clone());
+    const error = await parseErrorResponse(
+      typeof response.clone === 'function' ? response.clone() : response,
+    );
     logApiResponse(method, path, response.status, {
       message: error.message,
       code: error.code,
@@ -271,3 +273,16 @@ export const apiClient = {
   delete: <T>(path: string, options?: RequestOptions) =>
     apiRequest<T>(path, { ...options, method: 'DELETE' }),
 };
+
+export function getApiErrorMessage(
+  error: unknown,
+  fallback = 'Something went wrong. Please try again.',
+): string {
+  if (error instanceof ApiError && error.message) {
+    return error.message;
+  }
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}

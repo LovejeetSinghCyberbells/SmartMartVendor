@@ -11,6 +11,8 @@ import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import { ScreenHeader, AnimatedEntranceView, Badge, InfoBanner } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorFloorApi } from '../services/vendorFloorApi';
 import { colors } from '../../../shared/theme/colors';
 
 interface SOPCategory {
@@ -99,14 +101,48 @@ const SOP_CATEGORIES: SOPCategory[] = [
 
 const EmployeeGuidelinesSOPScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { showToast } = useFeedback();
 
+  const [sopList, setSopList] = useState<SOPCategory[]>(SOP_CATEGORIES);
   const [expandedId, setExpandedId] = useState<string>('cold_chain');
   const [completedItems, setCompletedItems] = useState<Record<string, boolean>>({
     'cold_chain-0': true,
     'cold_chain-1': true,
     'picking_packing-0': true,
   });
+
+  React.useEffect(() => {
+    if (!isAuthenticated) {
+      setSopList(SOP_CATEGORIES);
+      return;
+    }
+    let active = true;
+    vendorFloorApi
+      .listNotices('sop')
+      .then((rows) => {
+        if (!active || !Array.isArray(rows) || rows.length === 0) return;
+        const mapped: SOPCategory[] = rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          subtitle: row.builtIn ? 'Platform Standard Operating Procedure' : 'Store SOP',
+          icon: 'book-open',
+          iconColor: '#258B3E',
+          iconBg: '#EAF5ED',
+          rules: row.body
+            .split(/\n+/)
+            .map((line) => line.trim())
+            .filter(Boolean),
+        }));
+        setSopList(mapped);
+        setExpandedId(mapped[0]?.id || '');
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   const toggleExpand = (id: string) => {
     setExpandedId((prev) => (prev === id ? '' : id));
@@ -145,7 +181,7 @@ const EmployeeGuidelinesSOPScreen = ({ navigation }: any) => {
         </AnimatedEntranceView>
 
         {/* SOP Accordions */}
-        {SOP_CATEGORIES.map((cat, idx) => {
+        {sopList.map((cat, idx) => {
           const isExpanded = expandedId === cat.id;
           return (
             <AnimatedEntranceView

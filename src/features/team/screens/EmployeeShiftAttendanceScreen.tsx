@@ -27,6 +27,8 @@ import {
   isLeaveReasonRequired,
 } from '../context/StaffRoleContext';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorFloorApi } from '../services/vendorFloorApi';
 import { colors } from '../../../shared/theme/colors';
 
 const DAYS_OF_WEEK = [
@@ -51,6 +53,8 @@ const REJECT_PRESET_REASONS = [
 
 const EmployeeShiftAttendanceScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const {
     currentEmployee,
     leaveRequests,
@@ -64,8 +68,33 @@ const EmployeeShiftAttendanceScreen = ({ navigation }: any) => {
     currentEmployee.role === 'MANAGER' || Boolean(currentEmployee.permissions?.staff?.manage);
   const [viewScope, setViewScope] = useState<'my' | 'all'>('my');
 
-  const [isOnDuty, setIsOnDuty] = useState(true);
-  const [secondsOnDuty, setSecondsOnDuty] = useState(19450); // ~5h 24m
+  const [isOnDuty, setIsOnDuty] = useState(!isAuthenticated);
+  const [secondsOnDuty, setSecondsOnDuty] = useState(isAuthenticated ? 0 : 19450);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    vendorFloorApi
+      .getMyAttendance()
+      .then((att) => {
+        if (!active) return;
+        if (att.onShift?.punchInAt) {
+          setIsOnDuty(true);
+          const elapsed = Math.max(
+            0,
+            Math.floor((Date.now() - new Date(att.onShift.punchInAt).getTime()) / 1000),
+          );
+          setSecondsOnDuty(elapsed);
+        } else {
+          setIsOnDuty(false);
+          setSecondsOnDuty((att.stats?.totalMinutes || 0) * 60);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [selectedLeaveType, setSelectedLeaveType] = useState('Casual Leave');
   const [leaveReason, setLeaveReason] = useState('');
@@ -133,7 +162,24 @@ const EmployeeShiftAttendanceScreen = ({ navigation }: any) => {
       .padStart(2, '0')}m ${secs.toString().padStart(2, '0')}s`;
   };
 
-  const handleToggleDuty = () => {
+  const handleToggleDuty = async () => {
+    if (isAuthenticated) {
+      try {
+        if (isOnDuty) {
+          await vendorFloorApi.punchOut();
+          setIsOnDuty(false);
+          showToast('Shift punched out successfully. Good job today!', 'info');
+        } else {
+          await vendorFloorApi.punchIn();
+          setSecondsOnDuty(0);
+          setIsOnDuty(true);
+          showToast('Shift punched in! Ready for store fulfillment.', 'success');
+        }
+      } catch (err: any) {
+        showToast(err?.message || 'Could not update attendance shift.', 'error');
+      }
+      return;
+    }
     if (isOnDuty) {
       setIsOnDuty(false);
       showToast('Shift punched out successfully. Good job today!', 'info');
@@ -145,38 +191,46 @@ const EmployeeShiftAttendanceScreen = ({ navigation }: any) => {
 
   const isReasonMandatory = isLeaveReasonRequired(selectedLeaveType);
 
-  const handleApplyLeave = () => {
+  const handleApplyLeave = async () => {
     if (isReasonMandatory && !leaveReason.trim()) {
       showToast(`Please state a reason for your ${selectedLeaveType} request.`, 'info');
       return;
     }
     const numDays = parseInt(leaveDays, 10) || 1;
-    const startStr = formatReadableDate(leaveStartDate);
-    const endStr = formatReadableDate(leaveEndDate);
+    const startStr = isAuthenticated
+      ? leaveStartDate.toISOString().slice(0, 10)
+      : formatReadableDate(leaveStartDate);
+    const endStr = isAuthenticated
+      ? leaveEndDate.toISOString().slice(0, 10)
+      : formatReadableDate(leaveEndDate);
 
-    applyLeaveRequest({
-      employeeId: currentEmployee.id,
-      employeeName: currentEmployee.name,
-      employeeRole: currentEmployee.roleTitle,
-      type: selectedLeaveType,
-      startDate: startStr,
-      endDate: endStr,
-      days: numDays,
-      reason:
-        leaveReason.trim() ||
-        (selectedLeaveType.toLowerCase().includes('sick')
-          ? 'Medical rest / Sick leave'
-          : 'Emergency leave'),
-    });
+    try {
+      await applyLeaveRequest({
+        employeeId: currentEmployee.id,
+        employeeName: currentEmployee.name,
+        employeeRole: currentEmployee.roleTitle,
+        type: selectedLeaveType,
+        startDate: startStr,
+        endDate: endStr,
+        days: numDays,
+        reason:
+          leaveReason.trim() ||
+          (selectedLeaveType.toLowerCase().includes('sick')
+            ? 'Medical rest / Sick leave'
+            : 'Emergency leave'),
+      });
 
-    setShowLeaveModal(false);
-    setLeaveReason('');
-    setShowCalendar(false);
+      setShowLeaveModal(false);
+      setLeaveReason('');
+      setShowCalendar(false);
 
-    showToast(
-      `Leave request submitted for ${startStr}${numDays > 1 ? ` to ${endStr}` : ''} (${numDays} day${numDays > 1 ? 's' : ''}). Awaiting Manager approval.`,
-      'success'
-    );
+      showToast(
+        `Leave request submitted for ${formatReadableDate(leaveStartDate)}${numDays > 1 ? ` to ${formatReadableDate(leaveEndDate)}` : ''} (${numDays} day${numDays > 1 ? 's' : ''}). Awaiting Manager approval.`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Could not submit leave request.', 'error');
+    }
   };
 
   return (

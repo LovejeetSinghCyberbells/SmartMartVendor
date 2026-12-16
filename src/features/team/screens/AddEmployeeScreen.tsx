@@ -81,6 +81,7 @@ const AddEmployeeScreen = ({ navigation }: any) => {
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('SmartMart@2026');
   const [role, setRole] = useState<EmployeeRole>('BILLER');
   const [customRoleTitle, setCustomRoleTitle] = useState('');
   const [permissions, setPermissions] = useState<EmployeePermissions>(
@@ -118,7 +119,7 @@ const AddEmployeeScreen = ({ navigation }: any) => {
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!name.trim() || !phone.trim()) {
       showDialog({
         title: 'Missing Fields',
@@ -140,19 +141,28 @@ const AddEmployeeScreen = ({ navigation }: any) => {
     const defaultTitle = ROLE_OPTIONS.find((r) => r.key === role)?.title || 'Store Associate';
     const roleTitle = role === 'CUSTOM' ? customRoleTitle.trim() : defaultTitle;
 
-    addStaffMember({
-      name: name.trim(),
-      phone: phone.trim(),
-      role,
-      roleTitle,
-      status: 'Active',
-      shift: 'Standard Shift (10:00 AM – 07:00 PM)',
-      permissions,
-      isCustomRole: role === 'CUSTOM',
-    });
+    try {
+      await addStaffMember({
+        name: name.trim(),
+        phone: phone.trim(),
+        password: password.trim() || 'SmartMart@2026',
+        role,
+        roleTitle,
+        status: 'Active',
+        shift: 'Standard Shift (10:00 AM – 07:00 PM)',
+        permissions,
+        isCustomRole: role === 'CUSTOM',
+      });
 
-    showToast(`Staff member "${name.trim()}" added with ${roleTitle} permissions`, 'success');
-    navigation.goBack();
+      showToast(`Staff member "${name.trim()}" added with ${roleTitle} permissions`, 'success');
+      navigation.goBack();
+    } catch (error: any) {
+      showDialog({
+        title: 'Could Not Add Staff',
+        message: error?.message || 'Check phone number (10 digits) and password (min 12 chars).',
+        type: 'warning',
+      });
+    }
   };
 
   return (

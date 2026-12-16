@@ -147,7 +147,10 @@ const VendorOrdersScreen = ({ navigation }: any) => {
             <OrderCard
               order={item}
               onPress={() =>
-                navigation.navigate('OrderDetail', { orderId: item.orderId })
+                navigation.navigate('OrderDetail', {
+                  orderId: item.id,
+                  orderNo: item.orderId,
+                })
               }
             />
           </AnimatedEntranceView>

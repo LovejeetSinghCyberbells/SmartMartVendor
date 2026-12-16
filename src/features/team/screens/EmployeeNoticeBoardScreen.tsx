@@ -11,6 +11,8 @@ import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import { ScreenHeader, AnimatedEntranceView, Badge } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorFloorApi } from '../services/vendorFloorApi';
 import { colors } from '../../../shared/theme/colors';
 
 interface NoticeItem {
@@ -81,7 +83,10 @@ const NOTICES: NoticeItem[] = [
 
 const EmployeeNoticeBoardScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { showToast } = useFeedback();
+  const [notices, setNotices] = useState<NoticeItem[]>(isAuthenticated ? [] : NOTICES);
   const [likesState, setLikesState] = useState<Record<string, { count: number; liked: boolean }>>({
     '1': { count: 12, liked: false },
     '2': { count: 18, liked: false },
@@ -89,16 +94,62 @@ const EmployeeNoticeBoardScreen = ({ navigation }: any) => {
     '4': { count: 9, liked: false },
   });
 
-  const handleToggleLike = (id: string) => {
+  React.useEffect(() => {
+    if (!isAuthenticated) {
+      setNotices(NOTICES);
+      return;
+    }
+    let active = true;
+    vendorFloorApi
+      .listNotices('notice')
+      .then((rows) => {
+        if (!active || !Array.isArray(rows)) return;
+        const mapped: NoticeItem[] = rows.map((n) => ({
+          id: n.id,
+          isPinned: n.pinned,
+          tag: n.pinned ? 'PINNED NOTICE' : 'STORE NOTICE',
+          tagColor: n.pinned ? '#d97706' : '#258B3E',
+          tagBg: n.pinned ? '#fef3c7' : '#EAF5ED',
+          title: n.title,
+          content: n.body,
+          author: n.author?.name || 'Store Management',
+          date: n.createdAt ? new Date(n.createdAt).toLocaleDateString() : 'Today',
+          likes: n.likeCount,
+        }));
+        const nextLikes: Record<string, { count: number; liked: boolean }> = {};
+        for (const n of rows) {
+          nextLikes[n.id] = { count: n.likeCount, liked: n.likedByMe };
+        }
+        setNotices(mapped);
+        setLikesState(nextLikes);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const handleToggleLike = async (id: string) => {
     setLikesState((prev) => {
       const current = prev[id] || { count: 0, liked: false };
       const nextLiked = !current.liked;
-      const nextCount = nextLiked ? current.count + 1 : current.count - 1;
+      const nextCount = Math.max(0, nextLiked ? current.count + 1 : current.count - 1);
       if (nextLiked) {
         showToast('Appreciated notice!', 'success');
       }
       return { ...prev, [id]: { count: nextCount, liked: nextLiked } };
     });
+    if (isAuthenticated) {
+      try {
+        const res = await vendorFloorApi.toggleNoticeLike(id);
+        setLikesState((prev) => ({
+          ...prev,
+          [id]: { count: res.likeCount, liked: res.liked },
+        }));
+      } catch {
+        // Ignore transient network failure
+      }
+    }
   };
 
   return (
@@ -113,7 +164,7 @@ const EmployeeNoticeBoardScreen = ({ navigation }: any) => {
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {/* Notice Items */}
-        {NOTICES.map((item, idx) => {
+        {notices.map((item, idx) => {
           const likeInfo = likesState[item.id] || { count: item.likes, liked: false };
           return (
             <AnimatedEntranceView

@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { useStaffRole } from './StaffRoleContext';
+import { FloorChatMessageView, vendorFloorApi } from '../services/vendorFloorApi';
 import { safeVibrate } from '../../../shared/utils/vibration';
 
 export interface ChatAttachment {
@@ -137,11 +139,73 @@ export const StaffChatProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const { currentEmployee, allStaff } = useStaffRole();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
 
-  const [allMessages, setAllMessages] = useState<Record<string, ChatMessage[]>>(INITIAL_MESSAGES);
+  const [allMessages, setAllMessages] = useState<Record<string, ChatMessage[]>>(
+    isAuthenticated ? {} : INITIAL_MESSAGES,
+  );
   const [activeConvId, setActiveConvId] = useState<string>('channel-store-floor');
   const [isPartnerTyping, setIsPartnerTyping] = useState<boolean>(false);
+  const [serverUnreadByConv, setServerUnreadByConv] = useState<Record<string, number>>({});
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const mapFloorMsg = React.useCallback(
+    (msg: FloorChatMessageView, convId: string): ChatMessage => {
+      const ts = new Date(msg.at).getTime() || Date.now();
+      const initials = (msg.from?.name || 'Staff')
+        .split(' ')
+        .map((p) => p[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2);
+      return {
+        id: msg.id,
+        conversationId: convId,
+        senderId: msg.from?.id || '',
+        senderName: msg.from?.name || 'Colleague',
+        senderRole: 'Store Team',
+        senderAvatar: initials || 'ST',
+        text: msg.body,
+        timestamp: ts,
+        timeFormatted: formatTime(ts),
+        status: 'read',
+      };
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setAllMessages(INITIAL_MESSAGES);
+      setServerUnreadByConv({});
+      return;
+    }
+    let active = true;
+    vendorFloorApi
+      .listChatThreads()
+      .then((threads) => {
+        if (!active || !Array.isArray(threads)) return;
+        const nextUnread: Record<string, number> = {};
+        const seedMessages: Record<string, ChatMessage[]> = {};
+        for (const t of threads) {
+          const convId =
+            t.kind === 'channel'
+              ? 'channel-store-floor'
+              : getDirectConvId(currentEmployee.id, t.thread);
+          nextUnread[convId] = t.unread || 0;
+          if (t.lastMessage) {
+            seedMessages[convId] = [mapFloorMsg(t.lastMessage, convId)];
+          }
+        }
+        setServerUnreadByConv(nextUnread);
+        setAllMessages((prev) => ({ ...seedMessages, ...prev }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, currentEmployee.id, mapFloorMsg]);
 
   // Auto-replies generator based on colleague's assigned role
   const generateSimulatedReply = (
@@ -250,15 +314,15 @@ export const StaffChatProvider: React.FC<{ children: React.ReactNode }> = ({
         otherParticipantLocation: station,
         isOnline: staff.status === 'Active',
         lastMessage: lastMsg,
-        unreadCount: msgs.filter(
-          (m) => m.senderId !== currentEmployee.id && m.status !== 'read'
-        ).length,
+        unreadCount: isAuthenticated
+          ? serverUnreadByConv[convId] || 0
+          : msgs.filter((m) => m.senderId !== currentEmployee.id && m.status !== 'read').length,
         updatedAt: lastMsg ? lastMsg.timestamp : Date.now() - 3600000,
       });
     });
 
     return list.sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [allStaff, currentEmployee, allMessages]);
+  }, [allStaff, currentEmployee, allMessages, isAuthenticated, serverUnreadByConv]);
 
   const activeConversation =
     conversations.find((c) => c.id === activeConvId) ||
@@ -282,9 +346,28 @@ export const StaffChatProvider: React.FC<{ children: React.ReactNode }> = ({
     0
   );
 
+  const loadConversationHistory = (convId: string, partnerId?: string) => {
+    if (!isAuthenticated) return;
+    const req =
+      convId === 'channel-store-floor' || !partnerId
+        ? vendorFloorApi.getStoreChatMessages()
+        : vendorFloorApi.getDmMessages(partnerId);
+    req
+      .then((rows) => {
+        setAllMessages((prev) => ({
+          ...prev,
+          [convId]: (rows || []).map((r) => mapFloorMsg(r, convId)),
+        }));
+        setServerUnreadByConv((prev) => ({ ...prev, [convId]: 0 }));
+      })
+      .catch(() => {});
+  };
+
   const openConversation = (convId: string) => {
     setActiveConvId(convId);
     markConversationAsRead(convId);
+    const conv = conversations.find((c) => c.id === convId);
+    loadConversationHistory(convId, conv?.otherParticipantId);
   };
 
   const openDirectChatWithStaff = (targetStaffId: string): string => {
@@ -298,6 +381,7 @@ export const StaffChatProvider: React.FC<{ children: React.ReactNode }> = ({
     const convId = getDirectConvId(currentEmployee.id, resolvedId);
     setActiveConvId(convId);
     markConversationAsRead(convId);
+    loadConversationHistory(convId, resolvedId);
     return convId;
   };
 
@@ -337,7 +421,29 @@ export const StaffChatProvider: React.FC<{ children: React.ReactNode }> = ({
       [activeConvId]: [...(prev[activeConvId] || []), newMsg],
     }));
 
-    // If direct chat or group, simulate partner reading & typing back for realistic chat experience
+    if (isAuthenticated) {
+      const bodyText = text.trim();
+      if (bodyText) {
+        const sendPromise =
+          activeConvId === 'channel-store-floor' || !activeConversation?.otherParticipantId
+            ? vendorFloorApi.sendStoreChatMessage(bodyText)
+            : vendorFloorApi.sendDmMessage(activeConversation.otherParticipantId, bodyText);
+        sendPromise
+          .then((saved) => {
+            const mapped = mapFloorMsg(saved, activeConvId);
+            setAllMessages((prev) => ({
+              ...prev,
+              [activeConvId]: (prev[activeConvId] || []).map((m) =>
+                m.id === newMsg.id ? mapped : m,
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    // If direct chat or group (unauthenticated demo), simulate reply
     if (activeConversation) {
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 

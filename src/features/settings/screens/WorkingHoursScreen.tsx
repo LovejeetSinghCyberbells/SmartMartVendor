@@ -20,6 +20,35 @@ import {
   LivePulseBeacon,
 } from '../../../shared/components/common';
 import { colors } from '../../../shared/theme/colors';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorApi } from '../../vendor/services/vendorApi';
+
+const DAY_INDEX_MAP: Record<string, number> = {
+  sun: 0,
+  mon: 1,
+  tue: 2,
+  wed: 3,
+  thu: 4,
+  fri: 5,
+  sat: 6,
+};
+
+const to24HourHHMM = (timeStr: string): string => {
+  const { hour, minute, period } = parseTimeString(timeStr);
+  let h = hour % 12;
+  if (period === 'PM') h += 12;
+  return `${String(h).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+};
+
+const from24HourHHMM = (hhmm: string): string => {
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return '08:00 AM';
+  const period: 'AM' | 'PM' = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return formatTimeString(h12, m, period);
+};
 
 export interface DaySchedule {
   id: string;
@@ -129,6 +158,8 @@ interface EditingModalState {
 
 export const WorkingHoursScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const [schedule, setSchedule] = useState<DaySchedule[]>(INITIAL_SCHEDULE);
   const [vacationMode, setVacationMode] = useState(false);
   const [bufferTime, setBufferTime] = useState(15);
@@ -161,12 +192,38 @@ export const WorkingHoursScreen = ({ navigation }: any) => {
         if (storedVacation !== null) {
           setVacationMode(storedVacation === 'true');
         }
+        if (isAuthenticated) {
+          const profile = await vendorApi.getStoreProfile().catch(() => null);
+          if (profile) {
+            if (Array.isArray(profile.openingHours) && profile.openingHours.length > 0) {
+              const byDay = new Map(profile.openingHours.map((h) => [h.day, h]));
+              setSchedule((prev) =>
+                prev.map((item) => {
+                  const apiHour = byDay.get(DAY_INDEX_MAP[item.id]);
+                  if (!apiHour) return { ...item, isOpen: false };
+                  return {
+                    ...item,
+                    isOpen: true,
+                    openTime: from24HourHHMM(apiHour.open),
+                    closeTime: from24HourHHMM(apiHour.close),
+                  };
+                }),
+              );
+            }
+            if (typeof profile.closingBufferMins === 'number') {
+              setBufferTime(profile.closingBufferMins);
+            }
+            if (profile.vacation) {
+              setVacationMode(Boolean(profile.vacation.active));
+            }
+          }
+        }
       } catch (err) {
         // Fallback to initial values
       }
     };
     loadPersistedSettings();
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     Animated.loop(
@@ -414,12 +471,23 @@ export const WorkingHoursScreen = ({ navigation }: any) => {
     setTimeout(() => setShowAppliedToast(false), 2400);
   };
 
-  // Persist all working hours to AsyncStorage
+  // Persist all working hours to AsyncStorage + backend API
   const handleSaveWorkingHours = async () => {
     try {
       await AsyncStorage.setItem(STORAGE_KEY_SCHEDULE, JSON.stringify(schedule));
       await AsyncStorage.setItem(STORAGE_KEY_BUFFER, String(bufferTime));
       await AsyncStorage.setItem(STORAGE_KEY_VACATION, String(vacationMode));
+      if (isAuthenticated) {
+        const hours = schedule
+          .filter((item) => item.isOpen)
+          .map((item) => ({
+            day: DAY_INDEX_MAP[item.id] ?? 1,
+            open: to24HourHHMM(item.openTime),
+            close: to24HourHHMM(item.closeTime),
+          }));
+        await vendorApi.updateWorkingHours(hours, bufferTime);
+        await vendorApi.updateStoreVacation({ active: vacationMode });
+      }
       setShowSuccessDialog(true);
     } catch (err) {
       setShowSuccessDialog(true);

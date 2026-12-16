@@ -27,7 +27,11 @@ import {
   AnimatedSuccessCheckmark,
 } from '../../../shared/components/common';
 import { useStaffRole } from '../../team';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { getApiErrorMessage } from '../../../shared/api/apiClient';
+import { vendorApi } from '../../vendor/services/vendorApi';
+import { vendorPosApi } from '../services/vendorPosApi';
 import { colors } from '../../../shared/theme/colors';
 import { InvoiceDocumentView } from '../components/InvoiceDocumentView';
 import {
@@ -104,16 +108,25 @@ export const StoreBillingScreen: React.FC<{ navigation?: any; isTab?: boolean }>
   isTab = false,
 }) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { currentEmployee } = useStaffRole();
   const { permissions } = currentEmployee;
   const { showToast } = useFeedback();
 
+  const [products, setProducts] = useState<BillingProduct[]>(
+    isAuthenticated ? [] : STORE_CATALOG,
+  );
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
-  const [cart, setCart] = useState<CartItem[]>([
-    { product: STORE_CATALOG[0], quantity: 2 },
-    { product: STORE_CATALOG[4], quantity: 3 },
-  ]);
+  const [cart, setCart] = useState<CartItem[]>(
+    isAuthenticated
+      ? []
+      : [
+          { product: STORE_CATALOG[0], quantity: 2 },
+          { product: STORE_CATALOG[4], quantity: 3 },
+        ],
+  );
   const [customerPhone, setCustomerPhone] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('CASH');
@@ -123,17 +136,51 @@ export const StoreBillingScreen: React.FC<{ navigation?: any; isTab?: boolean }>
   const [lastBill, setLastBill] = useState<any>(null);
   const [isSharingPdf, setIsSharingPdf] = useState(false);
 
+  React.useEffect(() => {
+    if (!isAuthenticated) {
+      setProducts(STORE_CATALOG);
+      return;
+    }
+    let active = true;
+    Promise.all([
+      vendorApi.listProducts({ page: 1, limit: 50, isActive: true }),
+      vendorApi.listInventory({ limit: 50 }).catch(() => ({ data: [] })),
+    ])
+      .then(([prodRes, invRes]) => {
+        if (!active) return;
+        const stockById = new Map<string, number>();
+        for (const inv of invRes.data || []) {
+          stockById.set(inv.productId || inv.id || '', inv.stock ?? 0);
+        }
+        const mapped: BillingProduct[] = (prodRes.data || []).map((row) => ({
+          id: row.id,
+          name: row.name,
+          category: row.aisleKey || 'Grocery',
+          price: Math.round((row.price ?? 0) / 100),
+          mrp: Math.round((row.mrp ?? row.price ?? 0) / 100),
+          unit: row.unitValue && row.unit ? `${row.unitValue} ${row.unit}` : row.unit || '1 unit',
+          stock: stockById.get(row.id) ?? row.stock ?? 0,
+          barcode: row.barcode || row.sku || '',
+        }));
+        setProducts(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
   // Filter Catalog
   const filteredProducts = useMemo(() => {
-    return STORE_CATALOG.filter((p) => {
+    return products.filter((p) => {
       const matchSearch =
         p.name.toLowerCase().includes(search.toLowerCase()) ||
-        p.barcode.includes(search) ||
+        p.barcode.toLowerCase().includes(search.toLowerCase()) ||
         p.category.toLowerCase().includes(search.toLowerCase());
-      const matchCat = activeCategory === 'All' || p.category === activeCategory;
+      const matchCat = activeCategory === 'All' || p.category.toLowerCase() === activeCategory.toLowerCase();
       return matchSearch && matchCat;
     });
-  }, [search, activeCategory]);
+  }, [products, search, activeCategory]);
 
   // Cart Calculations
   const totalMrp = useMemo(() => {
@@ -240,7 +287,7 @@ export const StoreBillingScreen: React.FC<{ navigation?: any; isTab?: boolean }>
     setCashTendered('');
   };
 
-  const handleGenerateBill = () => {
+  const handleGenerateBill = async () => {
     if (!permissions.billing.create) {
       Alert.alert('Permission Restricted', 'You do not have permission to finalize or create bills.');
       return;
@@ -257,6 +304,60 @@ export const StoreBillingScreen: React.FC<{ navigation?: any; isTab?: boolean }>
       return;
     }
     setPhoneError(null);
+
+    if (isAuthenticated) {
+      try {
+        const tenderedRupees = parseFloat(cashTendered) || grandTotal;
+        const sale = await vendorPosApi.createSale({
+          items: cart.map((c) => ({ productId: c.product.id, qty: c.quantity })),
+          paymentMode: paymentMode.toLowerCase() as 'cash' | 'upi' | 'card',
+          ...(paymentMode === 'CASH'
+            ? { cashTenderedPaise: Math.round(Math.max(tenderedRupees, grandTotal) * 100) }
+            : {}),
+          customerPhone: cleanPhone,
+        });
+        const saleTotal = Math.round((sale.totalPaise ?? grandTotal * 100) / 100);
+        const saleTax = Math.round((sale.taxPaise ?? taxAmount * 100) / 100);
+        const saleSub = Math.round((sale.subtotalPaise ?? subtotal * 100) / 100);
+        const billData = {
+          id: sale.id,
+          invoiceNumber: sale.invoiceNo,
+          date: new Date(sale.createdAt || Date.now()).toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          }),
+          time: new Date(sale.createdAt || Date.now()).toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          cashier: currentEmployee.name
+            ? `${currentEmployee.name} (${currentEmployee.roleTitle})`
+            : 'Store Cashier',
+          customerPhone: cleanPhone,
+          items: [...cart],
+          totalMrp,
+          totalDiscount: Math.round((sale.discountPaise ?? totalDiscount * 100) / 100),
+          subtotal: saleSub,
+          tax: saleTax,
+          grandTotal: saleTotal,
+          paymentMode,
+          cashTendered: paymentMode === 'CASH' ? tenderedRupees : undefined,
+          cashChange:
+            paymentMode === 'CASH' && sale.changePaise != null
+              ? Math.round(sale.changePaise / 100)
+              : paymentMode === 'CASH'
+                ? cashChange
+                : undefined,
+        };
+        setLastBill(billData);
+        setShowReceiptModal(true);
+        showToast(`Sale ${sale.invoiceNo} recorded`, 'success');
+      } catch (err) {
+        showToast(getApiErrorMessage(err, 'Could not complete counter sale.'), 'error');
+      }
+      return;
+    }
 
     const invoiceNumber = `INV-${Math.floor(100000 + Math.random() * 900000)}`;
     const billData = {

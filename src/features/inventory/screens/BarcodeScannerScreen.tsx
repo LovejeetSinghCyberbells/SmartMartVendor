@@ -21,6 +21,9 @@ import { Badge, AnimatedEntranceView } from '../../../shared/components/common';
 import { useStaffRole } from '../../team';
 import { safeVibrate } from '../../../shared/utils/vibration';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorPosApi } from '../../billing/services/vendorPosApi';
+import { vendorApi } from '../../vendor/services/vendorApi';
 import ImagePath from '../../../shared/constants/ImagePath';
 import { colors } from '../../../shared/theme/colors';
 
@@ -189,6 +192,8 @@ const SAMPLE_BARCODES = Object.keys(BARCODE_DATABASE);
 
 export const BarcodeScannerScreen = ({ navigation, route }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { currentEmployee } = useStaffRole();
   const { permissions } = currentEmployee;
   const { showToast } = useFeedback();
@@ -365,15 +370,53 @@ export const BarcodeScannerScreen = ({ navigation, route }: any) => {
   }, [pulseAnim]);
 
   // Trigger scan processing
-  const handleBarcodeDetected = (code: string) => {
+  const handleBarcodeDetected = async (code: string) => {
     const trimmed = code.trim();
-    const product = BARCODE_DATABASE[trimmed];
 
     // Haptic Feedback
     if (Platform.OS !== 'web') {
       safeVibrate(80);
     }
 
+    if (isAuthenticated && trimmed) {
+      try {
+        const matches = await vendorPosApi.searchProducts(trimmed);
+        if (matches && matches.length > 0) {
+          const m = matches[0];
+          const mrpRupees = Math.round((m.mrp ?? m.price) / 100);
+          const priceRupees = Math.round((m.price ?? 0) / 100);
+          const savings = Math.max(0, mrpRupees - priceRupees);
+          const liveProduct: ScannedProduct = {
+            id: m.id,
+            barcode: m.barcode || trimmed,
+            name: m.name,
+            brand: m.brand || 'Store Item',
+            category: 'Store Catalog',
+            unit: m.unitLabel || `${m.unitValue} ${m.unit}`,
+            mrp: mrpRupees,
+            storePrice: priceRupees,
+            savings,
+            discountPercent: mrpRupees > 0 ? Math.round((savings / mrpRupees) * 100) : 0,
+            shelfStock: m.stock ?? 0,
+            backroomStock: 0,
+            aisle: 'Store Floor',
+            rack: m.sku,
+            batchNo: m.sku,
+            expiryDate: '-',
+            gstRate: `${m.gstPct ?? 0}% GST`,
+          };
+          setScannedResult(liveProduct);
+          setIsScanning(false);
+          setAutoDetectProgress(false);
+          if (onScannedCallback) onScannedCallback(liveProduct);
+          return;
+        }
+      } catch {
+        // Fallback to local barcode table if search fails
+      }
+    }
+
+    const product = BARCODE_DATABASE[trimmed];
     if (product) {
       setScannedResult(product);
       setIsScanning(false);
@@ -416,7 +459,7 @@ export const BarcodeScannerScreen = ({ navigation, route }: any) => {
     setShelfAdjustmentSuccess(false);
   };
 
-  const handleAdjustStock = (delta: number) => {
+  const handleAdjustStock = async (delta: number) => {
     if (!scannedResult) return;
     setScannedResult({
       ...scannedResult,
@@ -424,6 +467,17 @@ export const BarcodeScannerScreen = ({ navigation, route }: any) => {
     });
     setShelfAdjustmentSuccess(true);
     setTimeout(() => setShelfAdjustmentSuccess(false), 2000);
+    if (isAuthenticated && !scannedResult.id.startsWith('sku-') && scannedResult.id.length > 8) {
+      try {
+        await vendorApi.adjustStock(scannedResult.id, {
+          delta,
+          reason: delta >= 0 ? 'restock' : 'manual',
+          note: 'Scanner adjustment',
+        });
+      } catch {
+        // Toast avoided in modal scanner
+      }
+    }
   };
 
   const laserTranslateY = laserAnim.interpolate({

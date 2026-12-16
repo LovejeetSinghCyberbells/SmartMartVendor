@@ -52,7 +52,7 @@ const EmployeeDetailScreen = ({ route, navigation }: any) => {
   const { employeeId } = route.params || {};
   const insets = useSafeAreaInsets();
   const { showConfirm, showToast } = useFeedback();
-  const { allStaff, updateEmployeePermissions } = useStaffRole();
+  const { allStaff, updateEmployeePermissions, removeStaffMember } = useStaffRole();
   const { openDirectChatWithStaff } = useStaffChat();
   const {
     ringEmployeePhone,
@@ -152,9 +152,14 @@ const EmployeeDetailScreen = ({ route, navigation }: any) => {
       type: 'destructive',
       confirmText: 'Remove Staff',
       cancelText: 'Cancel',
-      onConfirm: () => {
-        showToast('Staff member removed successfully', 'info');
-        navigation.goBack();
+      onConfirm: async () => {
+        try {
+          await removeStaffMember(currentEmp.id);
+          showToast('Staff member removed successfully', 'info');
+          navigation.goBack();
+        } catch (err: any) {
+          showToast(err?.message || 'Could not remove staff member.', 'error');
+        }
       },
     });
   };

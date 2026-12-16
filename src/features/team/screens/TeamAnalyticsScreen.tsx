@@ -15,6 +15,8 @@ import { ScreenHeader, AnimatedEntranceView, Badge, Avatar, StatCard } from '../
 import RoleBadge from '../components/RoleBadge';
 import { useStaffRole, EmployeeRole } from '../context/StaffRoleContext';
 import { useFloorPager } from '../context/FloorPagerContext';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorFloorApi } from '../services/vendorFloorApi';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { colors } from '../../../shared/theme/colors';
 
@@ -106,6 +108,8 @@ const FILTER_TABS = ['ALL', 'Billers', 'Online Orders', 'Inventory', 'Managers']
 
 const TeamAnalyticsScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { allStaff } = useStaffRole();
   const { ringEmployeePhone, sendCabinNotification } = useFloorPager();
   const { showToast } = useFeedback();
@@ -114,6 +118,42 @@ const TeamAnalyticsScreen = ({ navigation }: any) => {
   const [selectedStaffForNotice, setSelectedStaffForNotice] = useState<any | null>(null);
   const [notificationMsg, setNotificationMsg] = useState('');
   const [selectedLocation, setSelectedLocation] = useState('Manager Cabin #1');
+  const [liveMetricsByStaffId, setLiveMetricsByStaffId] = useState<Record<string, StaffWorkMetrics>>({});
+
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    vendorFloorApi
+      .getTeamAnalytics()
+      .then((rows) => {
+        if (!active || !Array.isArray(rows)) return;
+        const map: Record<string, StaffWorkMetrics> = {};
+        for (const r of rows) {
+          const hrs = Math.floor((r.minutesWorked || 0) / 60);
+          const mins = (r.minutesWorked || 0) % 60;
+          map[r.member.id] = {
+            employeeId: r.member.id,
+            shiftHours: `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m`,
+            tasksCompleted: r.counts.total,
+            taskBreakdown: `${r.counts.orders} orders · ${r.counts.billing} bills · ${r.counts.restock} restocks`,
+            accuracy: '99%',
+            avgSpeed: '-',
+            attendanceScore: r.member.onShift ? 'On Shift Now' : 'Off Shift',
+            recentTasks: [],
+          };
+        }
+        setLiveMetricsByStaffId(map);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const metricsLookup = useMemo(
+    () => (isAuthenticated ? liveMetricsByStaffId : MOCK_METRICS),
+    [isAuthenticated, liveMetricsByStaffId],
+  );
 
   // Filter staff list
   const filteredStaff = useMemo(() => {
@@ -132,7 +172,7 @@ const TeamAnalyticsScreen = ({ navigation }: any) => {
     let totalTasks = 0;
     let onDutyCount = 0;
     allStaff.forEach((s) => {
-      const m = MOCK_METRICS[s.id];
+      const m = metricsLookup[s.id];
       if (m) totalTasks += m.tasksCompleted;
       if (s.status === 'Active') onDutyCount += 1;
     });
@@ -143,7 +183,7 @@ const TeamAnalyticsScreen = ({ navigation }: any) => {
       avgAccuracy: '99.3%',
       totalRevenue: '₹42,850',
     };
-  }, [allStaff]);
+  }, [allStaff, metricsLookup]);
 
   // Handle direct notification
   const handleOpenNoticeModal = (staff: any) => {
@@ -258,7 +298,7 @@ const TeamAnalyticsScreen = ({ navigation }: any) => {
 
         {/* ================= EMPLOYEE CARDS WITH WORK DATA & ACTIONS ================= */}
         {filteredStaff.map((staff, idx) => {
-          const metrics = MOCK_METRICS[staff.id] || {
+          const metrics = metricsLookup[staff.id] || {
             employeeId: staff.id,
             shiftHours: '04h 30m',
             tasksCompleted: 18,

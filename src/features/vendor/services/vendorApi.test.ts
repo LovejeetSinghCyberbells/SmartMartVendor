@@ -26,7 +26,7 @@ describe('vendorApi', () => {
     jest.restoreAllMocks();
   });
 
-  it('fetches and updates store profile, lists orders, inventory, earnings, settlements, and staff', async () => {
+  it('fetches and updates store profile with nested contact, hours, and vacation mode', async () => {
     const fetchMock = jest
       .fn()
       .mockResolvedValueOnce(
@@ -36,41 +36,112 @@ describe('vendorApi', () => {
         mockJsonResponse(200, { id: 'v1', storeName: 'Green Basket Updated', isOpen: true }),
       )
       .mockResolvedValueOnce(
-        mockJsonResponse(200, { data: [{ id: 'o1', orderNo: 'TK-200', grandTotal: 50000, status: 'placed' }], meta: { total: 1, page: 1, limit: 50, pages: 1 } }),
+        mockJsonResponse(200, { id: 'v1', openingHours: [{ day: 1, open: '08:00', close: '21:00' }] }),
       )
       .mockResolvedValueOnce(
-        mockJsonResponse(200, { data: [{ productId: 'p1', name: 'Atta', stock: 12 }], meta: { total: 1, page: 1, limit: 50, pages: 1 } }),
-      )
-      .mockResolvedValueOnce(
-        mockJsonResponse(200, { grossSales: 100000, totalCommission: 10000, netEarnings: 90000, pendingPayout: 20000, settledTotal: 70000, orderCount: 5, lastSettlement: null }),
-      )
-      .mockResolvedValueOnce(
-        mockJsonResponse(200, { data: [{ id: 's1', netPayable: 70000, status: 'paid' }], meta: { total: 1, page: 1, limit: 20, pages: 1 } }),
-      )
-      .mockResolvedValueOnce(mockJsonResponse(200, []));
+        mockJsonResponse(200, { id: 'v1', vacation: { active: true, until: '2026-12-31', note: 'Holiday' } }),
+      );
 
     globalThis.fetch = fetchMock;
 
     const profile = await vendorApi.getStoreProfile();
     expect(profile.storeName).toBe('Green Basket');
 
-    const updated = await vendorApi.updateStoreProfile({ storeName: 'Green Basket Updated' });
-    expect(updated.storeName).toBe('Green Basket Updated');
+    await vendorApi.updateStoreProfile({
+      storeName: 'Green Basket Updated',
+      phone: '9876543210',
+      email: 'shop@example.com',
+    });
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'PUT',
+      body: JSON.stringify({
+        storeName: 'Green Basket Updated',
+        contact: { phone: '9876543210', email: 'shop@example.com' },
+      }),
+    });
 
-    const orders = await vendorApi.listOrders({ limit: 50 });
-    expect(orders.data[0].orderNo).toBe('TK-200');
+    await vendorApi.updateWorkingHours([{ day: 1, open: '08:00', close: '21:00' }], 15);
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
+      method: 'PUT',
+      body: JSON.stringify({
+        hours: [{ day: 1, open: '08:00', close: '21:00' }],
+        closingBufferMins: 15,
+      }),
+    });
 
-    const inv = await vendorApi.listInventory({ limit: 50 });
-    expect(inv.data[0].productId).toBe('p1');
+    const vac = await vendorApi.updateStoreVacation({
+      active: true,
+      until: '2026-12-31',
+      note: 'Holiday',
+    });
+    expect(vac.vacation?.active).toBe(true);
+  });
 
-    const earnings = await vendorApi.getEarnings();
-    expect(earnings.netEarnings).toBe(90000);
+  it('manages order lifecycle, items, partner assignment, catalog, inventory, settlements, and staff', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { id: 'o1', orderNo: 'TK-200', status: 'placed' }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { id: 'o1', orderNo: 'TK-200', status: 'accepted' }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { id: 'o1', orderNo: 'TK-200', status: 'assigned' }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(201, { id: 'p1', name: 'Apples', price: 15000 }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { productId: 'p1', stock: 35 }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { id: 's1', netPayable: 70000, status: 'paid' }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(201, { id: 'st1', name: 'Ramesh', staffRole: 'BILLER', status: 'active' }),
+      );
 
-    const settlements = await vendorApi.listSettlements();
-    expect(settlements.data[0].id).toBe('s1');
+    globalThis.fetch = fetchMock;
 
-    const staff = await vendorApi.listStaff();
-    expect(staff).toEqual([]);
+    const order = await vendorApi.getOrderDetail('o1');
+    expect(order.orderNo).toBe('TK-200');
+
+    const accepted = await vendorApi.acceptOrder('o1', 20);
+    expect(accepted.status).toBe('accepted');
+
+    const assigned = await vendorApi.assignOrderPartner('o1', 'dp-1');
+    expect(assigned.status).toBe('assigned');
+
+    const product = await vendorApi.createProduct({
+      name: 'Apples',
+      categoryId: 'cat-1',
+      unit: 'kg',
+      unitValue: 1,
+      sku: 'APL-1',
+      mrp: 18000,
+      price: 15000,
+      openingStock: 10,
+    });
+    expect(product.id).toBe('p1');
+
+    const adjusted = await vendorApi.adjustStock('p1', {
+      delta: 25,
+      reason: 'restock',
+      note: 'Morning crate',
+    });
+    expect(adjusted.stock).toBe(35);
+
+    const settlement = await vendorApi.getSettlementDetail('s1');
+    expect(settlement.netPayable).toBe(70000);
+
+    const staff = await vendorApi.createStaff({
+      name: 'Ramesh',
+      phone: '9876543210',
+      password: 'Password@1234',
+      staffRole: 'BILLER',
+    });
+    expect(staff.staffRole).toBe('BILLER');
     expect(fetchMock).toHaveBeenCalledTimes(7);
   });
 });

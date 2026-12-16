@@ -5,6 +5,8 @@ import { View, StyleSheet, ScrollView, StatusBar, Animated, Easing, Platform, Ke
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import Icon from '@react-native-vector-icons/feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { supportApi } from '../services/supportApi';
 
 interface Message {
   id: string;
@@ -181,9 +183,12 @@ const TypingIndicator = () => {
 
 const LiveChatScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
+  const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 'm1',
@@ -195,6 +200,42 @@ const LiveChatScreen = ({ navigation }: any) => {
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [showQuick, setShowQuick] = useState(true);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    supportApi
+      .listTickets(1, 5)
+      .then(async (page) => {
+        if (!active || !page.data || page.data.length === 0) return;
+        const latest = page.data[0];
+        const ticket = await supportApi.getTicket(latest.id);
+        if (!active) return;
+        setActiveTicketId(ticket.id);
+        const mapped: Message[] = [
+          {
+            id: `desc-${ticket.id}`,
+            from: 'user',
+            text: ticket.description || ticket.subject,
+            time: ticket.createdAt ? new Date(ticket.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : getTime(),
+          },
+          ...(ticket.messages || []).map((m, idx) => ({
+            id: `msg-${ticket.id}-${idx}`,
+            from: (m.byRole === 'vendor' || m.byRole === 'staff' || m.byRole === 'customer' ? 'user' : 'agent') as 'user' | 'agent',
+            text: m.body,
+            time: m.at ? new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : getTime(),
+          })),
+        ];
+        if (mapped.length > 0) {
+          setMessages(mapped);
+          setShowQuick(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   // Animations
   const headerAnim = useRef(new Animated.Value(0)).current;
@@ -260,7 +301,7 @@ const LiveChatScreen = ({ navigation }: any) => {
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
   };
 
-  const sendMessage = (text: string) => {
+  const sendMessage = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
 
@@ -285,7 +326,27 @@ const LiveChatScreen = ({ navigation }: any) => {
     setShowQuick(false);
     scrollToEnd();
 
-    // Simulated agent response
+    if (isAuthenticated) {
+      setIsTyping(true);
+      try {
+        if (activeTicketId) {
+          await supportApi.postTicketMessage(activeTicketId, trimmed);
+        } else {
+          const created = await supportApi.createTicket({
+            type: 'other',
+            subject: trimmed.slice(0, 60),
+            description: trimmed,
+          });
+          setActiveTicketId(created.id);
+        }
+        setIsTyping(false);
+        return;
+      } catch {
+        setIsTyping(false);
+      }
+    }
+
+    // Fallback reply when offline or unauthenticated
     const typingTimer = setTimeout(() => {
       setIsTyping(true);
       scrollToEnd();

@@ -1,4 +1,7 @@
-import React, { createContext, useContext, useState, useMemo } from 'react';
+import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorApi } from '../../vendor/services/vendorApi';
+import { vendorFloorApi, FloorLeaveView, LeaveCategory } from '../services/vendorFloorApi';
 
 export type EmployeeRole = 'MANAGER' | 'BILLER' | 'ORDERS' | 'INVENTORY' | 'CUSTOM';
 
@@ -127,6 +130,48 @@ export interface EmployeePermissions {
   canCreateBills: boolean;
   canManageInventory: boolean;
   canManageStaff: boolean;
+}
+
+export function permissionsArrayToCrud(perms: string[]): EmployeePermissions {
+  const set = new Set(perms);
+  return createPermissions({
+    products: {
+      view: set.has('products.view'),
+      create: set.has('products.manage'),
+      update: set.has('products.manage') || set.has('inventory.adjust'),
+      delete: set.has('products.manage'),
+    },
+    billing: {
+      view: set.has('billing.view'),
+      create: set.has('billing.create'),
+      update: set.has('billing.create'),
+      delete: set.has('billing.void'),
+    },
+    orders: {
+      view: set.has('orders.view'),
+      create: set.has('orders.update'),
+      update: set.has('orders.update'),
+      delete: set.has('orders.update'),
+    },
+    staff: {
+      view: set.has('staff.manage'),
+      manage: set.has('staff.manage'),
+    },
+  });
+}
+
+export function crudToPermissionsArray(crud: EmployeePermissions): string[] {
+  const out: string[] = [];
+  if (crud.products.view) out.push('products.view');
+  if (crud.products.create || crud.products.delete) out.push('products.manage');
+  if (crud.products.update) out.push('inventory.adjust');
+  if (crud.billing.view) out.push('billing.view');
+  if (crud.billing.create || crud.billing.update) out.push('billing.create');
+  if (crud.billing.delete) out.push('billing.void');
+  if (crud.orders.view) out.push('orders.view');
+  if (crud.orders.create || crud.orders.update || crud.orders.delete) out.push('orders.update');
+  if (crud.staff.manage) out.push('staff.manage');
+  return Array.from(new Set(out));
 }
 
 export function createPermissions(crud: {
@@ -294,19 +339,23 @@ interface StaffRoleContextType {
   addStaffMember: (
     newStaff: Omit<StoreEmployee, 'id' | 'permissions' | 'avatarText'> & {
       permissions?: EmployeePermissions;
+      password?: string;
+      email?: string;
     }
-  ) => void;
+  ) => Promise<void> | void;
+  removeStaffMember: (employeeId: string) => Promise<void> | void;
   leaveRequests: LeaveRequest[];
   pendingLeaveCount: number;
   applyLeaveRequest: (
     request: Omit<LeaveRequest, 'id' | 'status' | 'appliedOn'>
-  ) => void;
-  approveLeaveRequest: (requestId: string, reviewer?: 'Manager' | 'Vendor') => void;
+  ) => Promise<void> | void;
+  approveLeaveRequest: (requestId: string, reviewer?: 'Manager' | 'Vendor') => Promise<void> | void;
   rejectLeaveRequest: (
     requestId: string,
     rejectionReason: string,
     reviewer?: 'Manager' | 'Vendor'
-  ) => void;
+  ) => Promise<void> | void;
+  refreshTeam: () => Promise<void>;
 }
 
 const StaffRoleContext = createContext<StaffRoleContextType>({
@@ -315,30 +364,207 @@ const StaffRoleContext = createContext<StaffRoleContextType>({
   switchEmployee: () => {},
   updateEmployeePermissions: () => {},
   addStaffMember: () => {},
+  removeStaffMember: () => {},
   leaveRequests: INITIAL_LEAVE_REQUESTS,
   pendingLeaveCount: 1,
   applyLeaveRequest: () => {},
   approveLeaveRequest: () => {},
   rejectLeaveRequest: () => {},
+  refreshTeam: async () => {},
 });
+
+function mapLeaveViewToUi(l: FloorLeaveView): LeaveRequest {
+  const statusMap: Record<string, LeaveRequest['status']> = {
+    pending: 'Pending',
+    approved: 'Approved',
+    rejected: 'Rejected',
+  };
+  return {
+    id: l.id,
+    employeeId: l.staff?.id || '',
+    employeeName: l.staff?.name || 'Employee',
+    employeeRole: 'Store Staff',
+    type: l.category.charAt(0).toUpperCase() + l.category.slice(1) + ' Leave',
+    startDate: l.from,
+    endDate: l.to,
+    days: l.days,
+    reason: l.reason,
+    status: statusMap[l.status] || 'Pending',
+    appliedOn: l.createdAt ? new Date(l.createdAt).toLocaleDateString() : 'Recently',
+    rejectionReason: l.decisionNote || undefined,
+    reviewedAt: l.decidedAt ? new Date(l.decidedAt).toLocaleDateString() : undefined,
+  };
+}
+
+function mapStaffRolePreset(raw?: string | null): EmployeeRole {
+  const upper = (raw || '').toUpperCase();
+  if (upper === 'MANAGER' || upper === 'BILLER' || upper === 'ORDERS' || upper === 'INVENTORY' || upper === 'CUSTOM') {
+    return upper;
+  }
+  return 'CUSTOM';
+}
 
 export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
+  const authUser = auth?.user || null;
+
   const [allStaff, setAllStaff] =
     useState<StoreEmployee[]>(INITIAL_STAFF_MEMBERS);
   const [currentEmployeeId, setCurrentEmployeeId] = useState<string>('emp-1');
   const [leaveRequests, setLeaveRequests] =
     useState<LeaveRequest[]>(INITIAL_LEAVE_REQUESTS);
 
+  const refreshTeam = React.useCallback(async () => {
+    if (!isAuthenticated) {
+      setAllStaff(INITIAL_STAFF_MEMBERS);
+      setLeaveRequests(INITIAL_LEAVE_REQUESTS);
+      setCurrentEmployeeId('emp-1');
+      return;
+    }
+    try {
+      const [identity, directory] = await Promise.all([
+        vendorApi.getMyVendorIdentity(),
+        vendorFloorApi.getTeamDirectory().catch(() => []),
+      ]);
+      const isOwnerOrManager =
+        identity.role === 'vendor' || (identity.permissions || []).includes('staff.manage');
+      const [staffRows, leavesPage] = await Promise.all([
+        isOwnerOrManager ? vendorApi.listStaff().catch(() => []) : Promise.resolve([]),
+        vendorFloorApi
+          .listLeaves({ scope: isOwnerOrManager ? 'all' : 'mine', limit: 50 })
+          .catch(() => ({ data: [] as FloorLeaveView[] })),
+      ]);
+
+      const staffById = new Map(staffRows.map((s) => [s.id, s]));
+      const mappedEmployees: StoreEmployee[] = [];
+
+      if (directory.length > 0) {
+        for (const member of directory) {
+          const staffDetail = staffById.get(member.id);
+          const role = member.isOwner
+            ? 'MANAGER'
+            : mapStaffRolePreset(staffDetail?.staffRole || member.staffRole);
+          const perms = member.isOwner
+            ? ROLE_PERMISSIONS.MANAGER
+            : staffDetail?.permissions
+              ? permissionsArrayToCrud(staffDetail.permissions)
+              : member.id === identity.userId
+                ? permissionsArrayToCrud(identity.permissions || [])
+                : ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.CUSTOM;
+          const initials = member.name
+            .split(' ')
+            .map((p) => p[0])
+            .join('')
+            .toUpperCase()
+            .slice(0, 2);
+          mappedEmployees.push({
+            id: member.id,
+            name: member.name,
+            phone: member.phone || '',
+            role,
+            roleTitle: member.isOwner
+              ? 'Store Owner'
+              : member.staffRole || role,
+            avatarText: initials || 'ST',
+            status: member.onShift ? 'Active' : 'Offline',
+            shift: member.shiftLabel || 'Standard Shift',
+            permissions: perms,
+            isCustomRole: role === 'CUSTOM',
+          });
+        }
+      } else {
+        for (const s of staffRows) {
+          const role = mapStaffRolePreset(s.staffRole);
+          const initials = s.name
+            .split(' ')
+            .map((p) => p[0])
+            .join('')
+            .toUpperCase()
+            .slice(0, 2);
+          mappedEmployees.push({
+            id: s.id,
+            name: s.name,
+            phone: s.phone,
+            role,
+            roleTitle: s.staffRole,
+            avatarText: initials || 'ST',
+            status: s.status === 'active' ? 'Active' : 'Offline',
+            shift: s.shiftLabel || 'Standard Shift',
+            permissions: permissionsArrayToCrud(s.permissions || []),
+            isCustomRole: role === 'CUSTOM',
+          });
+        }
+      }
+
+      if (!mappedEmployees.some((e) => e.id === identity.userId) && authUser) {
+        const role = identity.role === 'vendor' ? 'MANAGER' : mapStaffRolePreset(identity.staffRole);
+        const initials = (authUser.name || 'User')
+          .split(' ')
+          .map((p) => p[0])
+          .join('')
+          .toUpperCase()
+          .slice(0, 2);
+        mappedEmployees.unshift({
+          id: identity.userId,
+          name: authUser.name || 'Store Member',
+          phone: authUser.phone || '',
+          role,
+          roleTitle: identity.role === 'vendor' ? 'Store Owner' : identity.staffRole || 'Staff',
+          avatarText: initials || 'ST',
+          status: 'Active',
+          shift: 'Active Shift',
+          permissions:
+            identity.role === 'vendor'
+              ? ROLE_PERMISSIONS.MANAGER
+              : permissionsArrayToCrud(identity.permissions || []),
+        });
+      }
+
+      if (mappedEmployees.length > 0) {
+        setAllStaff(mappedEmployees);
+        setCurrentEmployeeId(identity.userId);
+      }
+      setLeaveRequests((leavesPage.data || []).map(mapLeaveViewToUi));
+    } catch {
+      // Retain existing state if refresh fails temporarily
+    }
+  }, [isAuthenticated, authUser]);
+
+  useEffect(() => {
+    refreshTeam();
+  }, [refreshTeam]);
+
   const pendingLeaveCount = useMemo(
     () => leaveRequests.filter((r) => r.status === 'Pending').length,
     [leaveRequests]
   );
 
-  const applyLeaveRequest = (
+  const applyLeaveRequest = async (
     request: Omit<LeaveRequest, 'id' | 'status' | 'appliedOn'>
   ) => {
+    if (isAuthenticated) {
+      const catLower = request.type.toLowerCase();
+      const category: LeaveCategory = catLower.includes('sick')
+        ? 'sick'
+        : catLower.includes('earned')
+          ? 'earned'
+          : catLower.includes('unpaid')
+            ? 'unpaid'
+            : catLower.includes('casual')
+              ? 'casual'
+              : 'other';
+      const created = await vendorFloorApi.applyLeave({
+        category,
+        from: request.startDate,
+        to: request.endDate,
+        reason: request.reason || 'Personal leave',
+      });
+      setLeaveRequests((prev) => [mapLeaveViewToUi(created), ...prev]);
+      return;
+    }
     const newRecord: LeaveRequest = {
       ...request,
       id: `leave-${Date.now()}`,
@@ -348,10 +574,17 @@ export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
     setLeaveRequests((prev) => [newRecord, ...prev]);
   };
 
-  const approveLeaveRequest = (
+  const approveLeaveRequest = async (
     requestId: string,
     reviewer: 'Manager' | 'Vendor' = 'Manager'
   ) => {
+    if (isAuthenticated) {
+      const updated = await vendorFloorApi.approveLeave(requestId);
+      setLeaveRequests((prev) =>
+        prev.map((r) => (r.id === requestId ? mapLeaveViewToUi(updated) : r)),
+      );
+      return;
+    }
     setLeaveRequests((prev) =>
       prev.map((r) =>
         r.id === requestId
@@ -366,11 +599,18 @@ export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
     );
   };
 
-  const rejectLeaveRequest = (
+  const rejectLeaveRequest = async (
     requestId: string,
     rejectionReason: string,
     reviewer: 'Manager' | 'Vendor' = 'Manager'
   ) => {
+    if (isAuthenticated) {
+      const updated = await vendorFloorApi.rejectLeave(requestId, rejectionReason.trim());
+      setLeaveRequests((prev) =>
+        prev.map((r) => (r.id === requestId ? mapLeaveViewToUi(updated) : r)),
+      );
+      return;
+    }
     setLeaveRequests((prev) =>
       prev.map((r) =>
         r.id === requestId
@@ -402,10 +642,13 @@ export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
     role?: EmployeeRole,
     customRoleTitle?: string
   ) => {
+    let nextFullPerms: EmployeePermissions | null = null;
+    let nextRole: EmployeeRole | undefined = role;
     setAllStaff((prev) =>
       prev.map((emp) => {
         if (emp.id === employeeId) {
           const updatedRole = role || emp.role;
+          nextRole = updatedRole;
           const mergedProducts = {
             ...emp.permissions.products,
             ...(permissions.products || {}),
@@ -429,6 +672,7 @@ export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
             orders: mergedOrders,
             staff: mergedStaff,
           });
+          nextFullPerms = fullPermissions;
 
           let roleTitle = emp.roleTitle;
           if (updatedRole === 'CUSTOM') {
@@ -455,17 +699,63 @@ export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
         return emp;
       })
     );
+    if (isAuthenticated && nextFullPerms) {
+      vendorApi
+        .updateStaff(employeeId, {
+          staffRole: nextRole || 'CUSTOM',
+          ...(nextRole === 'CUSTOM'
+            ? { permissions: crudToPermissionsArray(nextFullPerms) }
+            : {}),
+        })
+        .catch(() => {});
+    }
   };
 
-  const addStaffMember = (
+  const addStaffMember = async (
     newStaff: Omit<StoreEmployee, 'id' | 'permissions' | 'avatarText'> & {
       permissions?: EmployeePermissions;
+      password?: string;
+      email?: string;
     }
   ) => {
-    const id = `emp-${Date.now()}`;
     const role = newStaff.role;
     const permissions =
       newStaff.permissions || ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.CUSTOM;
+
+    if (isAuthenticated) {
+      const cleanPhone = newStaff.phone.replace(/\D/g, '').slice(-10);
+      const createdApi = await vendorApi.createStaff({
+        name: newStaff.name.trim(),
+        phone: cleanPhone,
+        ...(newStaff.email?.trim() ? { email: newStaff.email.trim() } : {}),
+        password: newStaff.password?.trim() || 'SmartMart@2026',
+        staffRole: role,
+        ...(role === 'CUSTOM' ? { permissions: crudToPermissionsArray(permissions) } : {}),
+        ...(newStaff.shift ? { shiftLabel: newStaff.shift } : {}),
+      });
+      const initials = createdApi.name
+        .split(' ')
+        .map((n) => n[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2);
+      const created: StoreEmployee = {
+        id: createdApi.id,
+        name: createdApi.name,
+        phone: createdApi.phone,
+        role: mapStaffRolePreset(createdApi.staffRole),
+        roleTitle: createdApi.staffRole,
+        avatarText: initials || 'ST',
+        status: 'Active',
+        shift: createdApi.shiftLabel || newStaff.shift,
+        permissions: permissionsArrayToCrud(createdApi.permissions || []),
+        isCustomRole: createdApi.staffRole === 'CUSTOM',
+      };
+      setAllStaff((prev) => [...prev, created]);
+      return;
+    }
+
+    const id = `emp-${Date.now()}`;
     const initials = newStaff.name
       .split(' ')
       .map((n) => n[0])
@@ -484,6 +774,13 @@ export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
     setAllStaff((prev) => [...prev, created]);
   };
 
+  const removeStaffMember = async (employeeId: string) => {
+    if (isAuthenticated) {
+      await vendorApi.deleteStaff(employeeId);
+    }
+    setAllStaff((prev) => prev.filter((emp) => emp.id !== employeeId));
+  };
+
   return (
     <StaffRoleContext.Provider
       value={{
@@ -492,11 +789,13 @@ export const StaffRoleProvider: React.FC<{ children: React.ReactNode }> = ({
         switchEmployee,
         updateEmployeePermissions,
         addStaffMember,
+        removeStaffMember,
         leaveRequests,
         pendingLeaveCount,
         applyLeaveRequest,
         approveLeaveRequest,
         rejectLeaveRequest,
+        refreshTeam,
       }}
     >
       {children}

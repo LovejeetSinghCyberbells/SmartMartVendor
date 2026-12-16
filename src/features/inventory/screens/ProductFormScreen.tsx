@@ -13,20 +13,43 @@ import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import { ScreenHeader, AnimatedEntranceView } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { getApiErrorMessage } from '../../../shared/api/apiClient';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorApi, VendorCategoryRow, VendorProductUnit } from '../../vendor/services/vendorApi';
+
+const VALID_UNITS: VendorProductUnit[] = ['g', 'kg', 'ml', 'l', 'piece', 'pack', 'dozen'];
+
+function parseUnitInput(raw: string): { unit: VendorProductUnit; unitValue: number } {
+  const cleaned = raw.trim().toLowerCase();
+  const match = cleaned.match(/^(\d+)\s*([a-z]+)?$/);
+  const val = match ? Math.max(1, parseInt(match[1], 10)) : 1;
+  const suffix = (match?.[2] || cleaned) as VendorProductUnit;
+  const unit: VendorProductUnit = VALID_UNITS.includes(suffix) ? suffix : 'piece';
+  return { unit, unitValue: val };
+}
 
 const ProductFormScreen = ({ route, navigation }: any) => {
   const product = route.params?.product;
   const isEditing = !!product;
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { showDialog, showToast } = useFeedback();
 
   const [name, setName] = useState(product?.name || '');
   const [category, setCategory] = useState(product?.category || '');
-  const [price, setPrice] = useState(product?.price?.replace('₹', '') || '');
+  const [price, setPrice] = useState(String(product?.price ?? '').replace('₹', ''));
   const [stock, setStock] = useState(String(product?.stock ?? ''));
   const [unit, setUnit] = useState(product?.unit || '');
+  const [categories, setCategories] = useState<VendorCategoryRow[]>([]);
+  const [saving, setSaving] = useState(false);
 
-  const handleSave = () => {
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    vendorApi.listCategories().then(setCategories).catch(() => {});
+  }, [isAuthenticated]);
+
+  const handleSave = async () => {
     if (!name.trim() || !price.trim() || !stock.trim()) {
       showDialog({
         title: 'Missing Fields',
@@ -35,11 +58,68 @@ const ProductFormScreen = ({ route, navigation }: any) => {
       });
       return;
     }
-    showToast(
-      isEditing ? 'Product updated successfully' : 'Product added successfully',
-      'success'
-    );
-    navigation.goBack();
+    const priceNum = parseFloat(price);
+    const stockNum = parseInt(stock, 10) || 0;
+    if (isNaN(priceNum) || priceNum <= 0) {
+      showDialog({ title: 'Invalid Price', message: 'Enter a valid rupee price.', type: 'warning' });
+      return;
+    }
+    if (!isAuthenticated) {
+      showToast(isEditing ? 'Product updated successfully' : 'Product added successfully', 'success');
+      navigation.goBack();
+      return;
+    }
+    setSaving(true);
+    try {
+      const parsed = parseUnitInput(unit || '1 piece');
+      const pricePaise = Math.round(priceNum * 100);
+      if (isEditing && product?.id) {
+        await vendorApi.updateProduct(product.id, {
+          name: name.trim(),
+          unit: parsed.unit,
+          unitValue: parsed.unitValue,
+          price: pricePaise,
+          mrp: pricePaise,
+        });
+        const prevStock = Number(product.stock ?? 0);
+        const delta = stockNum - prevStock;
+        if (delta !== 0) {
+          await vendorApi.adjustStock(product.id, {
+            delta,
+            reason: delta > 0 ? 'restock' : 'manual',
+          });
+        }
+      } else {
+        const availableCats = categories.length > 0 ? categories : await vendorApi.listCategories();
+        const matchedCat =
+          availableCats.find((c) => c.name.toLowerCase().includes(category.trim().toLowerCase())) ||
+          availableCats[0];
+        if (!matchedCat?.id) {
+          showDialog({ title: 'Category Required', message: 'Create a category first.', type: 'warning' });
+          setSaving(false);
+          return;
+        }
+        await vendorApi.createProduct({
+          name: name.trim(),
+          categoryId: matchedCat.id,
+          unit: parsed.unit,
+          unitValue: parsed.unitValue,
+          sku: `SKU-${Date.now().toString().slice(-6)}`,
+          mrp: pricePaise,
+          price: pricePaise,
+          openingStock: stockNum,
+        });
+      }
+      showToast(
+        isEditing ? 'Product updated successfully' : 'Product added successfully',
+        'success',
+      );
+      navigation.goBack();
+    } catch (error) {
+      showToast(getApiErrorMessage(error, 'Could not save product.'), 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

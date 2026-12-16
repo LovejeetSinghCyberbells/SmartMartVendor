@@ -11,6 +11,8 @@ import LocalizedText from '../../../shared/i18n/LocalizedText';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import { ScreenHeader, AnimatedEntranceView, Badge, StatCard } from '../../../shared/components/common';
 import { useStaffRole } from '../context/StaffRoleContext';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorFloorApi } from '../services/vendorFloorApi';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
 import { colors } from '../../../shared/theme/colors';
 
@@ -113,11 +115,58 @@ const FILTER_TABS = ['ALL', 'Orders', 'Billing', 'Restock'];
 
 const EmployeeTasksActivityScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { currentEmployee } = useStaffRole();
   const { showToast } = useFeedback();
   const [activeTab, setActiveTab] = useState('ALL');
+  const [activities, setActivities] = useState<ShiftActivity[]>(isAuthenticated ? [] : ACTIVITIES);
+  const [counts, setCounts] = useState<{ orders: number; billing: number; restock: number; total: number } | null>(null);
 
-  const filteredActivities = ACTIVITIES.filter((item) => {
+  React.useEffect(() => {
+    if (!isAuthenticated) {
+      setActivities(ACTIVITIES);
+      setCounts(null);
+      return;
+    }
+    let active = true;
+    vendorFloorApi
+      .getMyActivity()
+      .then((res) => {
+        if (!active) return;
+        setCounts(res.counts);
+        const mapped: ShiftActivity[] = (res.entries || []).map((entry, idx) => {
+          const type: ShiftActivity['type'] =
+            entry.kind === 'orders'
+              ? 'order'
+              : entry.kind === 'billing'
+                ? 'billing'
+                : entry.kind === 'restock'
+                  ? 'restock'
+                  : 'shift';
+          return {
+            id: `${entry.entityId || 'act'}-${idx}`,
+            type,
+            title: entry.action,
+            subtitle: entry.entityId ? `Ref: ${entry.entityId}` : 'Store action logged',
+            time: new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            badge: type.toUpperCase(),
+            badgeColor: type === 'billing' ? '#258B3E' : type === 'order' ? '#2563eb' : '#d97706',
+            badgeBg: type === 'billing' ? '#EAF5ED' : type === 'order' ? '#eff6ff' : '#fef3c7',
+            icon: type === 'billing' ? 'file-text' : type === 'order' ? 'package' : 'grid',
+            iconColor: type === 'billing' ? '#258B3E' : type === 'order' ? '#2563eb' : '#d97706',
+            iconBg: type === 'billing' ? '#EAF5ED' : type === 'order' ? '#eff6ff' : '#fef3c7',
+          };
+        });
+        setActivities(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const filteredActivities = activities.filter((item) => {
     if (activeTab === 'ALL') return true;
     if (activeTab === 'Orders') return item.type === 'order';
     if (activeTab === 'Billing') return item.type === 'billing';
@@ -155,14 +204,26 @@ const EmployeeTasksActivityScreen = ({ navigation }: any) => {
 
             <View style={styles.kpiGrid}>
               <StatCard
-                value={currentEmployee.permissions.canManageOrders ? '14' : '—'}
+                value={
+                  counts
+                    ? String(counts.orders)
+                    : currentEmployee.permissions.canManageOrders
+                      ? '14'
+                      : '—'
+                }
                 label="Orders Picked"
                 color="#2563eb"
                 backgroundColor="#eff6ff"
                 style={styles.kpiBox}
               />
               <StatCard
-                value={currentEmployee.permissions.canCreateBills ? '18' : '—'}
+                value={
+                  counts
+                    ? String(counts.billing)
+                    : currentEmployee.permissions.canCreateBills
+                      ? '18'
+                      : '—'
+                }
                 label="Bills Created"
                 color="#16a34a"
                 backgroundColor="#f0fdf4"

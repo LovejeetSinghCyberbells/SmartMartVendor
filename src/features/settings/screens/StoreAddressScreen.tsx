@@ -19,6 +19,10 @@ import {
   Dialog,
 } from '../../../shared/components/common';
 import { colors } from '../../../shared/theme/colors';
+import { useOptionalAuth } from '../../auth/context/AuthContext';
+import { vendorApi } from '../../vendor/services/vendorApi';
+import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
+import { getApiErrorMessage } from '../../../shared/api/apiClient';
 
 const RADIUS_OPTIONS = [
   { km: 2, households: '4,800', avgTime: '12 - 15 mins', tag: 'Fast Hyperlocal' },
@@ -29,21 +33,81 @@ const RADIUS_OPTIONS = [
 
 export const StoreAddressScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
+  const auth = useOptionalAuth();
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
+  const { showToast } = useFeedback();
 
   // Form State
   const [selectedRadius, setSelectedRadius] = useState(5);
-  const [shopNo, setShopNo] = useState('Shop #14, Ground Floor');
-  const [building, setBuilding] = useState('Sunrise Commercial Plaza');
-  const [street, setStreet] = useState('Main Ring Road, Sector 18');
-  const [landmark, setLandmark] = useState('Opposite Metro Pillar 142');
-  const [city, setCity] = useState('Noida');
-  const [state, setState] = useState('Uttar Pradesh');
-  const [pincode, setPincode] = useState('201301');
+  const [shopNo, setShopNo] = useState('');
+  const [building, setBuilding] = useState('');
+  const [street, setStreet] = useState('');
+  const [landmark, setLandmark] = useState('');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+  const [pincode, setPincode] = useState('');
   const [instantDelivery, setInstantDelivery] = useState(true);
   const [partnerFleet, setPartnerFleet] = useState(true);
   const [minOrderFree, setMinOrderFree] = useState(299);
   const [isLocating, setIsLocating] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [showSuccessDialog, setShowSuccessDialog] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    vendorApi
+      .getStoreProfile()
+      .then((profile) => {
+        if (!active) return;
+        if (profile.serviceRadiusKm) setSelectedRadius(profile.serviceRadiusKm);
+        if (profile.codEnabled !== undefined) setPartnerFleet(Boolean(profile.codEnabled));
+        if (profile.address) {
+          setShopNo(profile.address.unit || '');
+          setBuilding(profile.address.building || '');
+          setStreet(profile.address.line1 || '');
+          setLandmark(profile.address.landmark || '');
+          setCity(profile.address.city || '');
+          setState(profile.address.state || '');
+          setPincode(profile.address.pincode || '');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const handleSaveAddress = async () => {
+    if (!isAuthenticated) {
+      setShowSuccessDialog(true);
+      return;
+    }
+    if (!street.trim() || !city.trim() || !state.trim() || !/^\d{6}$/.test(pincode.trim())) {
+      showToast('Enter valid street address, city, state, and 6-digit pincode.', 'info');
+      return;
+    }
+    setSaving(true);
+    try {
+      await vendorApi.updateStoreProfile({
+        serviceRadiusKm: Math.min(25, Math.max(1, selectedRadius)),
+        address: {
+          line1: street.trim(),
+          city: city.trim(),
+          state: state.trim(),
+          pincode: pincode.trim(),
+          unit: shopNo.trim() || null,
+          building: building.trim() || null,
+          landmark: landmark.trim() || null,
+        },
+      });
+      setShowSuccessDialog(true);
+    } catch (err) {
+      showToast(getApiErrorMessage(err, 'Could not save store address.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   // Animations
   const radarWave1 = useRef(new Animated.Value(0.4)).current;
@@ -479,11 +543,14 @@ export const StoreAddressScreen = ({ navigation }: any) => {
         <TouchableOpacity
           style={styles.saveBtn}
           scaleTo={0.95}
-          onPress={() => setShowSuccessDialog(true)}
+          disabled={saving}
+          onPress={handleSaveAddress}
           activeOpacity={0.9}
         >
           <Icon name="check" size={18} color="#ffffff" style={{ marginRight: 8 }} />
-          <LocalizedText style={styles.saveBtnText}>Save Address & Delivery Zone</LocalizedText>
+          <LocalizedText style={styles.saveBtnText}>
+            {saving ? 'Saving...' : 'Save Address & Delivery Zone'}
+          </LocalizedText>
         </TouchableOpacity>
       </View>
 
