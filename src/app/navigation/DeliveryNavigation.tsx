@@ -8,7 +8,12 @@ import {
   Modal,
   Alert,
 } from 'react-native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  createBottomTabNavigator,
+  type BottomTabBarButtonProps,
+} from '@react-navigation/bottom-tabs';
+import { SMOOTH_TAB_SCREEN_OPTIONS } from './tabTransitionConfig';
+import VendorTabBarButton from './VendorTabBarButton';
 import Icon from '@react-native-vector-icons/feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import LocalizedText from '../../shared/i18n/LocalizedText';
@@ -852,25 +857,9 @@ const StoreEmployeeProfileScreen = ({ navigation }: { navigation: any }) => {
 /*                         MAIN IN-STORE NAVIGATOR                            */
 /* -------------------------------------------------------------------------- */
 
-const CustomTabBarButton = ({ children, onPress, accessibilityState }: any) => {
-  const isSelected = accessibilityState?.selected;
-  return (
-    <TouchableOpacity
-      style={styles.tabButton}
-      onPress={onPress}
-      activeOpacity={1}
-    >
-      <View style={styles.tabIconContainer}>
-        {isSelected && (
-          <View style={styles.activeGlowContainer}>
-            <View style={styles.activeGlow} />
-          </View>
-        )}
-        {children}
-      </View>
-    </TouchableOpacity>
-  );
-};
+const renderStaffTabBarButton = (props: BottomTabBarButtonProps) => (
+  <VendorTabBarButton {...props} variant="bar" indicatorColor={colors.primary} />
+);
 
 export const DeliveryNavigation = () => {
   const { currentEmployee } = useStaffRole();
@@ -880,6 +869,7 @@ export const DeliveryNavigation = () => {
   return (
     <Tab.Navigator
       backBehavior="history"
+      detachInactiveScreens={false}
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarShowLabel: false,
@@ -902,12 +892,8 @@ export const DeliveryNavigation = () => {
             />
           );
         },
-        tabBarButton: (props) => <CustomTabBarButton {...props} />,
-        animation: 'shift',
-        transitionSpec: {
-          animation: 'timing',
-          config: { duration: 240 },
-        },
+        ...SMOOTH_TAB_SCREEN_OPTIONS,
+        tabBarButton: renderStaffTabBarButton,
       })}
     >
       <Tab.Screen name="StoreHome" component={EmployeeHomeScreen} />
@@ -1506,30 +1492,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: -5 },
     shadowOpacity: 0.05,
     shadowRadius: 15,
-  },
-  tabButton: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  tabIconContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 60,
-    height: 60,
-  },
-  activeGlowContainer: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? -25 : -15,
-    width: 60,
-    height: 40,
-    alignItems: 'center',
-  },
-  activeGlow: {
-    width: 30,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: colors.primary,
   },
 });
 

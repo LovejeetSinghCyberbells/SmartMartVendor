@@ -10,36 +10,18 @@ type AnimatedTabIconProps = {
 };
 
 const AnimatedTabIcon = ({ name, color, size, focused }: AnimatedTabIconProps) => {
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = useRef(new Animated.Value(focused ? 1.08 : 1)).current;
 
   useEffect(() => {
-    if (!focused) {
-      Animated.spring(scale, {
-        toValue: 1,
-        friction: 7,
-        tension: 100,
-        useNativeDriver: true,
-      }).start();
-      return;
-    }
-
-    const bounce = Animated.sequence([
-      Animated.spring(scale, {
-        toValue: 1.18,
-        friction: 4,
-        tension: 160,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scale, {
-        toValue: 1,
-        friction: 5,
-        tension: 100,
-        useNativeDriver: true,
-      }),
-    ]);
-    bounce.start();
-
-    return () => bounce.stop();
+    const anim = Animated.spring(scale, {
+      toValue: focused ? 1.08 : 1,
+      damping: 20,
+      stiffness: 160,
+      mass: 0.95,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
   }, [focused, scale]);
 
   return (

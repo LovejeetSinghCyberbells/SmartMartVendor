@@ -1,5 +1,9 @@
 import React from 'react';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { Platform } from 'react-native';
+import {
+  createNativeStackNavigator,
+  NativeStackNavigationOptions,
+} from '@react-navigation/native-stack';
 
 // Auth
 import {
@@ -74,28 +78,55 @@ import DeliveryNavigation from './DeliveryNavigation';
 
 const Stack = createNativeStackNavigator();
 
+/** Smooth cross-fade for top-level app shells and auth entry screens. */
+const SHELL_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  animation: 'fade',
+  animationDuration: 360,
+  gestureEnabled: false,
+};
+
+/** Bottom-up sheet feel for quick forms, POS billing, scanners, and live chat. */
+const SHEET_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  animation: 'fade_from_bottom',
+  animationDuration: 440,
+  gestureDirection: 'vertical',
+  animationMatchesGesture: true,
+};
+
 const RootNavigation = () => {
   return (
     <Stack.Navigator
       screenOptions={{
         headerShown: false,
-        animation: 'slide_from_right',
-        animationDuration: 260,
+        animation: Platform.OS === 'ios' ? 'default' : 'ios_from_right',
+        animationDuration: 460,
+        gestureEnabled: true,
+        fullScreenGestureEnabled: true,
+        animationMatchesGesture: true,
+        contentStyle: { backgroundColor: '#f8f9fa' },
         freezeOnBlur: true,
       }}
     >
       {/* Auth Flow */}
-      <Stack.Screen name="SplashScreen" component={SplashScreen} />
-      <Stack.Screen name="OnBoardingScreen" component={OnBoardingScreen} />
-      <Stack.Screen name="LoginScreen" component={LoginScreen} />
+      <Stack.Screen name="SplashScreen" component={SplashScreen} options={SHELL_SCREEN_OPTIONS} />
+      <Stack.Screen
+        name="OnBoardingScreen"
+        component={OnBoardingScreen}
+        options={SHELL_SCREEN_OPTIONS}
+      />
+      <Stack.Screen name="LoginScreen" component={LoginScreen} options={SHELL_SCREEN_OPTIONS} />
       <Stack.Screen name="SignupScreen" component={SignupScreen} />
       <Stack.Screen name="ForgotPasswordScreen" component={ForgotPasswordScreen} />
 
       {/* Main Vendor App */}
-      <Stack.Screen name="MainNavigation" component={MainNavigation} />
+      <Stack.Screen name="MainNavigation" component={MainNavigation} options={SHELL_SCREEN_OPTIONS} />
 
       {/* Delivery / Rider App */}
-      <Stack.Screen name="DeliveryNavigation" component={DeliveryNavigation} />
+      <Stack.Screen
+        name="DeliveryNavigation"
+        component={DeliveryNavigation}
+        options={SHELL_SCREEN_OPTIONS}
+      />
 
       {/* Orders */}
       <Stack.Screen name="VendorOrders" component={VendorOrdersScreen} />
@@ -108,27 +139,31 @@ const RootNavigation = () => {
 
       {/* Support & Legal */}
       <Stack.Screen name="HelpScreen" component={HelpScreen} />
-      <Stack.Screen name="LiveChatScreen" component={LiveChatScreen} />
+      <Stack.Screen name="LiveChatScreen" component={LiveChatScreen} options={SHEET_SCREEN_OPTIONS} />
       <Stack.Screen name="PrivacyPolicyScreen" component={PrivacyPolicyScreen} />
       <Stack.Screen name="TermsOfServiceScreen" component={TermsOfServiceScreen} />
 
       {/* inventary */}
       <Stack.Screen name="Inventory" component={InventoryScreen} />
       <Stack.Screen name="StoreProducts" component={StoreProductsScreen} />
-      <Stack.Screen name="ProductForm" component={ProductFormScreen} />
+      <Stack.Screen name="ProductForm" component={ProductFormScreen} options={SHEET_SCREEN_OPTIONS} />
       <Stack.Screen name="LowStock" component={LowStockScreen} />
 
       {/* Billing */}
-      <Stack.Screen name="Billing" component={StoreBillingScreen} />
+      <Stack.Screen name="Billing" component={StoreBillingScreen} options={SHEET_SCREEN_OPTIONS} />
 
       {/* Barcode Scanner & Price Checker */}
-      <Stack.Screen name="ScanBarcode" component={BarcodeScannerScreen} />
-      <Stack.Screen name="BarcodeScanner" component={BarcodeScannerScreen} />
+      <Stack.Screen name="ScanBarcode" component={BarcodeScannerScreen} options={SHEET_SCREEN_OPTIONS} />
+      <Stack.Screen
+        name="BarcodeScanner"
+        component={BarcodeScannerScreen}
+        options={SHEET_SCREEN_OPTIONS}
+      />
 
       {/* Team */}
       <Stack.Screen name="TeamManagement" component={TeamManagementScreen} />
       <Stack.Screen name="TeamAnalytics" component={TeamAnalyticsScreen} />
-      <Stack.Screen name="AddEmployee" component={AddEmployeeScreen} />
+      <Stack.Screen name="AddEmployee" component={AddEmployeeScreen} options={SHEET_SCREEN_OPTIONS} />
       <Stack.Screen name="EmployeeDetail" component={EmployeeDetailScreen} />
       <Stack.Screen name="EmployeeShiftAttendance" component={EmployeeShiftAttendanceScreen} />
       <Stack.Screen name="EmployeeTasksActivity" component={EmployeeTasksActivityScreen} />

@@ -21,9 +21,9 @@ export interface AnimatedEntranceViewProps {
 export const AnimatedEntranceView: React.FC<AnimatedEntranceViewProps> = ({
   children,
   delay = 0,
-  duration = 420,
+  duration = 380,
   direction = 'up',
-  distance = 24,
+  distance = 14,
   bouncy = false,
   style,
 }) => {
@@ -31,7 +31,7 @@ export const AnimatedEntranceView: React.FC<AnimatedEntranceViewProps> = ({
   const translation = useRef(
     new Animated.Value(
       direction === 'scale'
-        ? 0.7
+        ? 0.88
         : direction === 'up'
         ? distance
         : direction === 'down'
@@ -45,40 +45,49 @@ export const AnimatedEntranceView: React.FC<AnimatedEntranceViewProps> = ({
   ).current;
 
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const run = () => {
       if (bouncy || direction === 'scale') {
         Animated.parallel([
           Animated.timing(opacity, {
             toValue: 1,
-            duration: Math.min(duration, 300),
+            duration: Math.min(duration, 320),
+            easing: Easing.bezier(0.32, 0.72, 0, 1),
             useNativeDriver: true,
           }),
           Animated.spring(translation, {
             toValue: direction === 'scale' ? 1 : 0,
-            friction: 6,
-            tension: 180,
+            damping: 20,
+            stiffness: 180,
+            mass: 0.9,
             useNativeDriver: true,
           }),
         ]).start();
       } else {
+        const ease = Easing.bezier(0.32, 0.72, 0, 1);
         Animated.parallel([
           Animated.timing(opacity, {
             toValue: 1,
             duration,
-            easing: Easing.out(Easing.cubic),
+            easing: ease,
             useNativeDriver: true,
           }),
           Animated.timing(translation, {
             toValue: 0,
             duration,
-            easing: Easing.out(Easing.cubic),
+            easing: ease,
             useNativeDriver: true,
           }),
         ]).start();
       }
-    }, delay);
+    };
 
-    return () => clearTimeout(timer);
+    if (delay > 0) {
+      const timer = setTimeout(run, delay);
+      return () => clearTimeout(timer);
+    }
+
+    const frame = requestAnimationFrame(run);
+    return () => cancelAnimationFrame(frame);
   }, [delay, duration, direction, distance, bouncy, opacity, translation]);
 
   const animatedTransform = (() => {

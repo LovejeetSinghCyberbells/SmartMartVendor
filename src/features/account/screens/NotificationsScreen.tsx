@@ -52,8 +52,8 @@ const NotificationsScreen = ({ navigation }: any) => {
   const loadingMoreRef = useRef(false);
   const requestIdRef = useRef(0);
 
-  // Animations
-  const headerAnim = useRef(new Animated.Value(0)).current;
+  // Keep header immediately visible during screen push transition
+  const headerAnim = useRef(new Animated.Value(1)).current;
   const filterAnim = useRef(new Animated.Value(0)).current;
   const listAnim = useRef(new Animated.Value(0)).current;
   const itemAnims = useRef(
@@ -63,21 +63,17 @@ const NotificationsScreen = ({ navigation }: any) => {
   const bellPulse = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    Animated.stagger(70, [
-      Animated.timing(headerAnim, {
-        toValue: 1,
-        duration: 380,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
+    Animated.stagger(55, [
       Animated.timing(filterAnim, {
         toValue: 1,
-        duration: 400,
+        duration: 320,
+        easing: Easing.bezier(0.32, 0.72, 0, 1),
         useNativeDriver: true,
       }),
       Animated.timing(listAnim, {
         toValue: 1,
-        duration: 400,
+        duration: 340,
+        easing: Easing.bezier(0.32, 0.72, 0, 1),
         useNativeDriver: true,
       }),
     ]).start();

@@ -216,27 +216,20 @@ const HelpScreen = ({ navigation }: any) => {
     };
   }, []);
 
-  // Animations
-  const headerAnim = useRef(new Animated.Value(0)).current;
+  // Keep header immediately visible during screen push transition
+  const headerAnim = useRef(new Animated.Value(1)).current;
   const searchAnim = useRef(new Animated.Value(0)).current;
   const contactAnims = useRef(CONTACT_OPTIONS.map(() => new Animated.Value(0))).current;
   const faqAnim = useRef(new Animated.Value(0)).current;
   const orderHelpAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.stagger(70, [
-      Animated.timing(headerAnim, {
-        toValue: 1,
-        duration: 380,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(searchAnim, {
-        toValue: 1,
-        duration: 400,
-        useNativeDriver: true,
-      }),
-    ]).start();
+    Animated.timing(searchAnim, {
+      toValue: 1,
+      duration: 340,
+      easing: Easing.bezier(0.32, 0.72, 0, 1),
+      useNativeDriver: true,
+    }).start();
 
     const anims = contactAnims.map((anim, index) =>
       Animated.spring(anim, {

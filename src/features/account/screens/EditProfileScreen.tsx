@@ -48,35 +48,32 @@ const EditProfileScreen = ({ navigation }: any) => {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Animations
-  const headerAnim = useRef(new Animated.Value(0)).current;
+  // Keep header immediately visible during screen push transition
+  const headerAnim = useRef(new Animated.Value(1)).current;
   const avatarAnim = useRef(new Animated.Value(0)).current;
   const formAnim = useRef(new Animated.Value(0)).current;
   const buttonAnim = useRef(new Animated.Value(0)).current;
   const popAnim = useRef(new Animated.Value(1)).current; // avatar "pop" on change
 
   useEffect(() => {
-    Animated.stagger(80, [
-      Animated.timing(headerAnim, {
-        toValue: 1,
-        duration: 380,
-        useNativeDriver: true,
-      }),
+    Animated.stagger(65, [
       Animated.spring(avatarAnim, {
         toValue: 1,
-        friction: 7,
-        tension: 50,
+        damping: 20,
+        stiffness: 170,
+        mass: 0.9,
         useNativeDriver: true,
       }),
       Animated.timing(formAnim, {
         toValue: 1,
-        duration: 450,
+        duration: 340,
         useNativeDriver: true,
       }),
       Animated.spring(buttonAnim, {
         toValue: 1,
-        friction: 8,
-        tension: 45,
+        damping: 20,
+        stiffness: 180,
+        mass: 0.9,
         useNativeDriver: true,
       }),
     ]).start();

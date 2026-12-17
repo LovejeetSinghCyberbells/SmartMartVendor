@@ -237,8 +237,8 @@ const LiveChatScreen = ({ navigation }: any) => {
     };
   }, [isAuthenticated]);
 
-  // Animations
-  const headerAnim = useRef(new Animated.Value(0)).current;
+  // Keep header immediately visible during screen push transition
+  const headerAnim = useRef(new Animated.Value(1)).current;
   const bodyAnim = useRef(new Animated.Value(0)).current;
   const inputAnim = useRef(new Animated.Value(0)).current;
   const quickAnim = useRef(new Animated.Value(0)).current;
@@ -247,22 +247,18 @@ const LiveChatScreen = ({ navigation }: any) => {
 
   useEffect(() => {
     const activeTimers = timers.current;
-    Animated.stagger(80, [
-      Animated.timing(headerAnim, {
-        toValue: 1,
-        duration: 380,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
+    Animated.stagger(60, [
       Animated.timing(bodyAnim, {
         toValue: 1,
-        duration: 400,
+        duration: 340,
+        easing: Easing.bezier(0.32, 0.72, 0, 1),
         useNativeDriver: true,
       }),
       Animated.spring(inputAnim, {
         toValue: 1,
-        friction: 8,
-        tension: 45,
+        damping: 20,
+        stiffness: 180,
+        mass: 0.9,
         useNativeDriver: true,
       }),
     ]).start();

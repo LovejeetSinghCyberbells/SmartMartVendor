@@ -33,9 +33,9 @@ const AnimatedTouchableOpacity: React.FC<AnimatedTouchableOpacityProps> = (props
     onPressIn,
     onPressOut,
     style,
-    scaleTo = 0.92,
-    bounciness = 12,
-    speed = 22,
+    scaleTo = 0.96,
+    bounciness = 5,
+    speed = 26,
     activeOpacity = 0.82,
     ...rest
   } = props;
