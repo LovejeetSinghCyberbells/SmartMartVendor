@@ -20,6 +20,7 @@ import { getApiErrorMessage } from '../../../shared/api/apiClient';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { ApiError } from '../../../shared/api/apiClient';
 import { vendorApi, VendorCategoryRow, VendorProductUnit } from '../../vendor/services/vendorApi';
+import { useStaffRole } from '../../team';
 
 const VALID_UNITS: VendorProductUnit[] = ['g', 'kg', 'ml', 'l', 'piece', 'pack', 'dozen'];
 
@@ -41,6 +42,10 @@ const ProductFormScreen = ({ route, navigation }: any) => {
   const auth = useOptionalAuth();
   const isAuthenticated = Boolean(auth?.isAuthenticated);
   const { showDialog, showToast } = useFeedback();
+  const { currentEmployee } = useStaffRole();
+  const canManageFloorPrice = Boolean(
+    auth?.user?.role === 'vendor' || currentEmployee?.permissions?.storeManage,
+  );
 
   const [loadingDetail, setLoadingDetail] = useState(Boolean(isAuthenticated && paramProductId && !paramProduct));
   const [name, setName] = useState(paramProduct?.name || '');
@@ -48,6 +53,11 @@ const ProductFormScreen = ({ route, navigation }: any) => {
   const [category, setCategory] = useState(paramProduct?.category || '');
   const [price, setPrice] = useState(String(paramProduct?.price ?? '').replace(/[^\d.]/g, ''));
   const [mrp, setMrp] = useState(String(paramProduct?.mrp ?? paramProduct?.price ?? '').replace(/[^\d.]/g, ''));
+  const [floorPrice, setFloorPrice] = useState(
+    paramProduct?.floorPrice !== undefined && paramProduct?.floorPrice !== null
+      ? String(paramProduct.floorPrice).replace(/[^\d.]/g, '')
+      : '',
+  );
   const [stock, setStock] = useState(String(paramProduct?.stock ?? ''));
   const [initialStock, setInitialStock] = useState<number>(Number(paramProduct?.stock ?? 0));
   const [lowStockThreshold, setLowStockThreshold] = useState(String(paramProduct?.lowStockThreshold ?? '10'));
@@ -87,6 +97,9 @@ const ProductFormScreen = ({ route, navigation }: any) => {
             if (p.categoryId) setCategoryId(p.categoryId);
             setPrice(String((p.price ?? 0) / 100));
             setMrp(String((p.mrp ?? p.price ?? 0) / 100));
+            setFloorPrice(
+              typeof p.floorPrice === 'number' ? String(p.floorPrice / 100) : '',
+            );
             setSku(p.sku || '');
             setBarcode(p.barcode || '');
             setIsActive(p.isActive ?? true);
@@ -155,6 +168,12 @@ const ProductFormScreen = ({ route, navigation }: any) => {
       const parsed = parseUnitInput(unit || '1 piece');
       const pricePaise = Math.round(priceNum * 100);
       const mrpPaise = Math.max(pricePaise, Math.round(mrpNum * 100));
+      const trimmedFloor = floorPrice.trim();
+      const parsedFloor = trimmedFloor ? parseFloat(trimmedFloor) : NaN;
+      const floorPricePaise =
+        trimmedFloor && Number.isFinite(parsedFloor) && parsedFloor >= 0
+          ? Math.round(parsedFloor * 100)
+          : null;
       let savedProductId = paramProductId;
 
       if (isEditing && paramProductId) {
@@ -166,6 +185,7 @@ const ProductFormScreen = ({ route, navigation }: any) => {
           barcode: barcode.trim() || null,
           price: pricePaise,
           mrp: mrpPaise,
+          ...(canManageFloorPrice ? { floorPrice: floorPricePaise } : {}),
           isActive,
         });
         const delta = stockNum - initialStock;
@@ -198,6 +218,7 @@ const ProductFormScreen = ({ route, navigation }: any) => {
           ...(barcode.trim() ? { barcode: barcode.trim() } : {}),
           mrp: mrpPaise,
           price: pricePaise,
+          ...(canManageFloorPrice && floorPricePaise !== null ? { floorPrice: floorPricePaise } : {}),
           openingStock: stockNum,
           ...(Number.isFinite(thresholdNum) && thresholdNum >= 0
             ? { lowStockThreshold: thresholdNum }
@@ -325,6 +346,19 @@ const ProductFormScreen = ({ route, navigation }: any) => {
               />
             )}
 
+            <LocalizedText style={styles.label}>
+              Minimum Floor Price (₹) {canManageFloorPrice ? '(Optional)' : '(Requires Store Manage)'}
+            </LocalizedText>
+            <TextInput
+              style={[styles.input, !canManageFloorPrice && { backgroundColor: '#f3f4f6', color: '#9ca3af' }]}
+              placeholder="No minimum floor"
+              placeholderTextColor="#9ca3af"
+              keyboardType="numeric"
+              editable={canManageFloorPrice}
+              value={floorPrice}
+              onChangeText={setFloorPrice}
+            />
+
             <View style={styles.row}>
               <View style={styles.half}>
                 <LocalizedText style={styles.label}>Selling Price (₹) *</LocalizedText>
@@ -350,6 +384,19 @@ const ProductFormScreen = ({ route, navigation }: any) => {
               </View>
             </View>
 
+            <LocalizedText style={styles.label}>
+              Minimum Floor Price (₹) {canManageFloorPrice ? '(Optional)' : '(Requires Store Manage)'}
+            </LocalizedText>
+            <TextInput
+              style={[styles.input, !canManageFloorPrice && { backgroundColor: '#f3f4f6', color: '#9ca3af' }]}
+              placeholder="No minimum floor"
+              placeholderTextColor="#9ca3af"
+              keyboardType="numeric"
+              editable={canManageFloorPrice}
+              value={floorPrice}
+              onChangeText={setFloorPrice}
+            />
+
             <View style={styles.row}>
               <View style={styles.half}>
                 <LocalizedText style={styles.label}>Unit (e.g. 1 kg / 500 ml)</LocalizedText>
@@ -373,6 +420,19 @@ const ProductFormScreen = ({ route, navigation }: any) => {
                 />
               </View>
             </View>
+
+            <LocalizedText style={styles.label}>
+              Minimum Floor Price (₹) {canManageFloorPrice ? '(Optional)' : '(Requires Store Manage)'}
+            </LocalizedText>
+            <TextInput
+              style={[styles.input, !canManageFloorPrice && { backgroundColor: '#f3f4f6', color: '#9ca3af' }]}
+              placeholder="No minimum floor"
+              placeholderTextColor="#9ca3af"
+              keyboardType="numeric"
+              editable={canManageFloorPrice}
+              value={floorPrice}
+              onChangeText={setFloorPrice}
+            />
 
             <View style={styles.row}>
               <View style={styles.half}>

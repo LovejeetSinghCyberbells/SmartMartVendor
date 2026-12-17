@@ -202,4 +202,58 @@ describe('vendorApi', () => {
     expect(sentBody).not.toHaveProperty('phone');
     expect(sentBody).toEqual({ name: 'Priya Updated', staffRole: 'MANAGER' });
   });
+
+  it('supports order handover code verification, store dispatch/threshold settings, and settlement order lines', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, { id: 'o1', orderNo: 'TK-500', status: 'picked_up' }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          id: 'v1',
+          storeName: 'Fresh Basket',
+          dispatchMode: 'own_riders_only',
+          requirePickupOtp: true,
+          freeDeliveryThresholdPaise: 39900,
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          id: 'set-1',
+          netPayable: 85000,
+          orders: [
+            {
+              orderId: 'o1',
+              orderNo: 'TK-500',
+              deliveredAt: '2026-12-16T12:00:00Z',
+              paymentMethod: 'cod',
+              salePaise: 90000,
+              commissionPaise: 5000,
+              refundPaise: 0,
+              netPaise: 85000,
+            },
+          ],
+          adjustments: [],
+        }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const handedOver = await vendorApi.confirmOrderHandover('o1', '4821');
+    expect(handedOver.status).toBe('picked_up');
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://49.13.70.253:9988/api/v1/vendor/orders/o1/handover',
+    );
+
+    const updatedProfile = await vendorApi.updateStoreProfile({
+      dispatchMode: 'own_riders_only',
+      requirePickupOtp: true,
+      freeDeliveryThresholdPaise: 39900,
+    });
+    expect(updatedProfile.requirePickupOtp).toBe(true);
+
+    const settlement = await vendorApi.getSettlementDetail('set-1');
+    expect(settlement.orders?.[0].orderNo).toBe('TK-500');
+    expect(settlement.orders?.[0].netPaise).toBe(85000);
+  });
 });

@@ -17,7 +17,7 @@ import LocalizedTextInput from '../../../shared/i18n/LocalizedTextInput';
 import TouchableOpacity from '../../../shared/components/AnimatedTouchableOpacity';
 import { AnimatedEntranceView, ScreenHeader, SummaryRow } from '../../../shared/components/common';
 import { useFeedback } from '../../../shared/components/feedback/FeedbackProvider';
-import { getApiErrorMessage } from '../../../shared/api/apiClient';
+import { ApiError, getApiErrorMessage } from '../../../shared/api/apiClient';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { formatPaiseToRupees } from '../../home/services/vendorHomeApi';
 import {
@@ -63,6 +63,8 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [partners, setPartners] = useState<VendorDeliveryPartnerRow[]>([]);
   const [loadingPartners, setLoadingPartners] = useState(false);
+  const [showHandoverModal, setShowHandoverModal] = useState(false);
+  const [handoverCode, setHandoverCode] = useState('');
 
   const loadOrder = useCallback(async () => {
     if (!isAuthenticated || !targetOrderId) {
@@ -225,6 +227,44 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
       showToast('Delivery partner assigned', 'success');
     } catch (error) {
       showToast(getApiErrorMessage(error, 'Could not assign delivery partner.'), 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmHandover = async () => {
+    const cleanCode = handoverCode.replace(/\D/g, '');
+    if (!targetOrderId || cleanCode.length !== 4 || submitting) {
+      showToast('Enter the 4-digit pickup code shown by the rider.', 'error');
+      return;
+    }
+    if (!isAuthenticated) {
+      setStatus('PICKED_UP');
+      setShowHandoverModal(false);
+      showToast('Pickup handover confirmed', 'success');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const updated = await vendorApi.confirmOrderHandover(targetOrderId, cleanCode);
+      setDetail(updated);
+      setStatus(mapApiStatusToUi(updated.status));
+      setShowHandoverModal(false);
+      setHandoverCode('');
+      showToast('Handover verified · Order marked Picked Up', 'success');
+    } catch (error) {
+      if (error instanceof ApiError) {
+        const remaining = (error.details as { attemptsRemaining?: number } | undefined)?.attemptsRemaining;
+        if (error.code === 'PICKUP_CODE_LOCKED') {
+          showToast('Handover locked for 15 minutes after too many wrong attempts.', 'error');
+        } else if (error.code === 'PICKUP_CODE_INVALID' && typeof remaining === 'number') {
+          showToast(`Invalid pickup code. ${remaining} attempt(s) remaining.`, 'error');
+        } else {
+          showToast(getApiErrorMessage(error, 'Could not verify pickup code.'), 'error');
+        }
+      } else {
+        showToast('Could not verify pickup code.', 'error');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -508,6 +548,24 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
         </AnimatedEntranceView>
       )}
 
+      {status === 'ASSIGNED' && (
+        <AnimatedEntranceView delay={260} direction="up" distance={25} bouncy>
+          <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}>
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              scaleTo={0.94}
+              disabled={submitting}
+              onPress={() => {
+                setHandoverCode('');
+                setShowHandoverModal(true);
+              }}
+            >
+              <LocalizedText style={styles.primaryBtnText}>Verify Pickup Handover Code</LocalizedText>
+            </TouchableOpacity>
+          </View>
+        </AnimatedEntranceView>
+      )}
+
       <Modal
         transparent
         visible={showRejectModal}
@@ -594,6 +652,52 @@ const OrderDetailScreen = ({ route, navigation }: any) => {
             </TouchableOpacity>
           </View>
         </View>
+      </Modal>
+
+      <Modal
+        transparent
+        visible={showHandoverModal}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setShowHandoverModal(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={styles.modalCard}>
+            <LocalizedText style={styles.modalTitle}>Verify Pickup Handover</LocalizedText>
+            <LocalizedText style={styles.modalSub}>
+              Enter the 4-digit handover code shown on the delivery partner’s phone.
+            </LocalizedText>
+            <LocalizedTextInput
+              style={styles.modalInput}
+              placeholder="4-digit code (e.g. 4821)"
+              placeholderTextColor="#9ca3af"
+              keyboardType="number-pad"
+              maxLength={4}
+              value={handoverCode}
+              onChangeText={setHandoverCode}
+            />
+            <View style={styles.modalRow}>
+              <TouchableOpacity
+                style={styles.modalCancel}
+                onPress={() => setShowHandoverModal(false)}
+              >
+                <LocalizedText style={styles.modalCancelText}>Cancel</LocalizedText>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.acceptBtn, { paddingVertical: 11 }]}
+                disabled={submitting}
+                onPress={handleConfirmHandover}
+              >
+                <LocalizedText style={styles.acceptText}>
+                  {submitting ? 'Verifying...' : 'Confirm Handover'}
+                </LocalizedText>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

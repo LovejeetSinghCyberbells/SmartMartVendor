@@ -8,6 +8,7 @@ import type {
 
 export type VendorProductUnit = 'g' | 'kg' | 'ml' | 'l' | 'piece' | 'pack' | 'dozen';
 export type VendorInventoryReason = 'restock' | 'manual';
+export type VendorDispatchMode = 'mixed' | 'own_riders_only' | 'platform_only';
 
 export interface VendorStoreAddress {
   line1: string;
@@ -44,6 +45,9 @@ export interface VendorStoreProfile {
   codEnabled?: boolean;
   autoAcceptOrders?: boolean;
   codMaxAmount?: number;
+  freeDeliveryThresholdPaise?: number | null;
+  dispatchMode?: VendorDispatchMode;
+  requirePickupOtp?: boolean;
   commissionRate: number;
   commissionPct?: number;
   openingHours: { day: number; open: string; close: string }[];
@@ -83,6 +87,9 @@ export interface UpdateStoreProfilePayload {
   gstin?: string | null;
   fssaiLicense?: string | null;
   codMaxAmount?: number;
+  freeDeliveryThresholdPaise?: number | null;
+  dispatchMode?: VendorDispatchMode;
+  requirePickupOtp?: boolean;
   // Convenience aliases mapped cleanly into `contact` before sending:
   phone?: string;
   email?: string;
@@ -124,6 +131,30 @@ export interface VendorSettlementRow {
   paidAt: string | null;
   reference: string | null;
   failureReason: string | null;
+}
+
+export interface VendorSettlementOrderLine {
+  orderId: string;
+  orderNo: string | null;
+  deliveredAt: string | null;
+  paymentMethod: string | null;
+  salePaise: number;
+  commissionPaise: number;
+  refundPaise: number;
+  netPaise: number;
+}
+
+export interface VendorSettlementAdjustmentLine {
+  id: string;
+  type: string;
+  amount: number;
+  note: string | null;
+  at: string | null;
+}
+
+export interface VendorSettlementDetail extends VendorSettlementRow {
+  orders?: VendorSettlementOrderLine[];
+  adjustments?: VendorSettlementAdjustmentLine[];
 }
 
 export interface VendorLedgerEntry {
@@ -176,6 +207,7 @@ export interface VendorProductRow {
   brand?: string | null;
   price: number;
   mrp?: number;
+  floorPrice?: number | null;
   unit?: string;
   unitValue?: number;
   images?: string[];
@@ -381,6 +413,15 @@ export const vendorApi = {
     );
   },
 
+  confirmOrderHandover(orderId: string, code: string): Promise<VendorOrderRow> {
+    return withApiLog(
+      `POST /vendor/orders/${orderId}/handover`,
+      apiClient.post<VendorOrderRow>(`/vendor/orders/${encodeURIComponent(orderId)}/handover`, {
+        code: code.trim(),
+      }),
+    );
+  },
+
   // ── Delivery Partners ────────────────────────────────────────────────────
   listDeliveryPartners(params?: {
     status?: string;
@@ -524,6 +565,7 @@ export const vendorApi = {
     barcode?: string;
     mrp: number;
     price: number;
+    floorPrice?: number | null;
     openingStock?: number;
     lowStockThreshold?: number;
     isActive?: boolean;
@@ -547,6 +589,7 @@ export const vendorApi = {
       unitValue: number;
       mrp: number;
       price: number;
+      floorPrice: number | null;
       isActive: boolean;
     }>,
   ): Promise<VendorProductRow> {
@@ -692,10 +735,10 @@ export const vendorApi = {
     );
   },
 
-  getSettlementDetail(settlementId: string): Promise<VendorSettlementRow & Record<string, unknown>> {
+  getSettlementDetail(settlementId: string): Promise<VendorSettlementDetail> {
     return withApiLog(
       `GET /vendor/settlements/${settlementId}`,
-      apiClient.get(`/vendor/settlements/${encodeURIComponent(settlementId)}`),
+      apiClient.get<VendorSettlementDetail>(`/vendor/settlements/${encodeURIComponent(settlementId)}`),
     );
   },
 

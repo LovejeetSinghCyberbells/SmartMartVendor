@@ -12,14 +12,14 @@ import LocalizedText from '../../../shared/i18n/LocalizedText';
 import { Divider, ScreenHeader, SummaryRow } from '../../../shared/components/common';
 import { useOptionalAuth } from '../../auth/context/AuthContext';
 import { formatPaiseToRupees } from '../../home/services/vendorHomeApi';
-import { vendorApi, VendorSettlementRow } from '../../vendor/services/vendorApi';
+import { vendorApi, VendorSettlementDetail } from '../../vendor/services/vendorApi';
 
 const SettlementDetailScreen = ({ route, navigation }: any) => {
   const { settlementId } = route.params || {};
   const insets = useSafeAreaInsets();
   const auth = useOptionalAuth();
   const isAuthenticated = Boolean(auth?.isAuthenticated);
-  const [detail, setDetail] = useState<VendorSettlementRow | null>(null);
+  const [detail, setDetail] = useState<VendorSettlementDetail | null>(null);
   const [loading, setLoading] = useState(Boolean(isAuthenticated && settlementId));
 
   useEffect(() => {
@@ -121,6 +121,51 @@ const SettlementDetailScreen = ({ route, navigation }: any) => {
             />
           </View>
 
+          {Array.isArray(detail?.orders) && detail.orders.length > 0 ? (
+            <View style={styles.card}>
+              <LocalizedText style={styles.sectionTitle}>
+                Orders in Settlement ({detail.orders.length})
+              </LocalizedText>
+              {detail.orders.map((ord) => (
+                <View key={ord.orderId} style={styles.lineRow}>
+                  <View style={{ flex: 1 }}>
+                    <LocalizedText style={styles.lineTitle}>
+                      {ord.orderNo ? `#${ord.orderNo}` : ord.orderId.slice(-6).toUpperCase()}
+                    </LocalizedText>
+                    <LocalizedText style={styles.lineSub}>
+                      {`${ord.paymentMethod ? ord.paymentMethod.toUpperCase() : 'ORDER'}${
+                        ord.deliveredAt ? ` · ${new Date(ord.deliveredAt).toLocaleDateString()}` : ''
+                      }`}
+                    </LocalizedText>
+                    <LocalizedText style={styles.lineSub}>
+                      {`Sale ${formatPaiseToRupees(ord.salePaise)} · Fee -${formatPaiseToRupees(ord.commissionPaise)}${
+                        ord.refundPaise > 0 ? ` · Refund -${formatPaiseToRupees(ord.refundPaise)}` : ''
+                      }`}
+                    </LocalizedText>
+                  </View>
+                  <LocalizedText style={styles.lineNet}>{formatPaiseToRupees(ord.netPaise)}</LocalizedText>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {Array.isArray(detail?.adjustments) && detail.adjustments.length > 0 ? (
+            <View style={styles.card}>
+              <LocalizedText style={styles.sectionTitle}>Adjustments</LocalizedText>
+              {detail.adjustments.map((adj) => (
+                <View key={adj.id} style={styles.lineRow}>
+                  <View style={{ flex: 1 }}>
+                    <LocalizedText style={styles.lineTitle}>{(adj.type || 'ADJUSTMENT').toUpperCase()}</LocalizedText>
+                    {adj.note ? <LocalizedText style={styles.lineSub}>{adj.note}</LocalizedText> : null}
+                  </View>
+                  <LocalizedText style={[styles.lineNet, adj.amount < 0 && { color: '#ef4444' }]}>
+                    {formatPaiseToRupees(adj.amount)}
+                  </LocalizedText>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
           <View style={{ height: 40 }} />
         </ScrollView>
       )}
@@ -163,6 +208,17 @@ const styles = StyleSheet.create({
     color: '#1a1a1a',
     marginBottom: 14,
   },
+  lineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f3f4f6',
+  },
+  lineTitle: { fontSize: 13, fontFamily: 'Poppins-SemiBold', color: '#1a1a1a' },
+  lineSub: { fontSize: 11, fontFamily: 'Poppins-Regular', color: '#6b7280', marginTop: 2 },
+  lineNet: { fontSize: 14, fontFamily: 'Poppins-Bold', color: '#258B3E', marginLeft: 10 },
 });
 
 export default SettlementDetailScreen;
